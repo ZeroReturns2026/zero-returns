@@ -41,6 +41,7 @@ test('Club release rehearsal', async (t) => {
     .expect(200)
     .expect(/app.js/);
   await http.get('/club/app.js').expect(200);
+  await http.get('/club/share.css').expect(200);
   await http.get('/club/polo.webp').expect(200);
   const owner = await register(creds('owner'));
   const form = {
@@ -91,6 +92,36 @@ test('Club release rehearsal', async (t) => {
     { product: products[1], size: 'L' },
   ];
   await club('passport', { rev: 0, items, consent: true }, golfer.token);
+  const card = { name: 'Alex', fit: 'Classic', style: 'Thin stripes', items: [items[0]] };
+  await club('shareCreate', { card }, null, 401);
+  await club('shareGet', {}, null, 401);
+  await club('shareCreate', { card: { items: [] } }, golfer.token, 400);
+  await club('shareCreate', { card: { items: [{ ...items[0], size: 'XL' }] } }, golfer.token, 409);
+  const { share } = await club(
+    'shareCreate',
+    { card: { ...card, email: identity.email, items: [{ ...items[0], profile }] } },
+    golfer.token,
+  );
+  const gift = { token: share.token };
+  assert.deepEqual((await club('shareGet', {}, golfer.token)).share, share);
+  assert.equal((await club('shareGet', {}, owner.token)).share, null);
+  await club('shareRevoke', gift, owner.token, 404);
+  await club('shareRevoke', gift, null, 401);
+  await club('invite', gift, null, 404);
+  await club('readGift', { token: players[1].token }, null, 404);
+  assert.deepEqual(await club('readGift', gift), { card, expires_at: share.expires_at });
+  await club('shareCreate', { card }, golfer.token, 409);
+  const replacement = (await club('shareCreate', { card, previous: share.token }, golfer.token))
+    .share;
+  assert.notEqual(replacement.token, share.token);
+  await club('readGift', gift, null, 404);
+  await club('shareRevoke', { token: replacement.token }, golfer.token);
+  await club('readGift', { token: replacement.token }, null, 404);
+  await club('shareCreate', { card, previous: replacement.token }, golfer.token, 409);
+  const expiring = (await club('shareCreate', { card }, golfer.token)).share;
+  await db.query("UPDATE club_passport_shares SET expires_at=now()-interval '1 day'");
+  await club('readGift', { token: expiring.token }, null, 404);
+  assert.equal((await club('shareGet', {}, golfer.token)).share, null);
   await club('passport', { rev: 0, items: [], consent: true }, golfer.token, 409);
   const who = await authorize(http.get('/api/auth/me'), golfer.token).expect(200);
   assert.equal(who.body.items.length, 3);

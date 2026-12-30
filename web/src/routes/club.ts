@@ -37,6 +37,42 @@ const event = (key: string) =>
   queryOne('SELECT ' + eventCols + ' FROM club_events WHERE id=$1', [key]);
 const canonical = (brand: string, line: string) => brand + ' · ' + line;
 
+async function wardrobeFor(uid: number, profileId: number) {
+  const pass = await queryOne('SELECT consent,rev FROM club_passports WHERE uid=$1', [uid]);
+  const saved = await query(
+    "SELECT brand,product_name,size_label FROM profile_items WHERE profile_id=$1 AND (club_favorite OR $2) AND fit_rating='perfect' ORDER BY club_favorite DESC,id DESC",
+    [profileId, !pass?.rev],
+  );
+  const wardrobe: Item[] = [];
+  for (const row of saved) {
+    const product = canonical(row.brand, row.product_name);
+    if (
+      products.includes(product) &&
+      sizes.includes(row.size_label) &&
+      !wardrobe.some((v) => v.product === product)
+    )
+      wardrobe.push({ product, size: row.size_label });
+  }
+  return { wardrobe, pass };
+}
+
+const giftCard = z.object({
+  name: z
+    .string()
+    .trim()
+    .max(32)
+    .regex(/^[^\x00-\x1f@]*$/)
+    .default(''),
+  fit: z.enum(['', 'Trim', 'Classic', 'Relaxed']).default(''),
+  style: z
+    .string()
+    .trim()
+    .max(100)
+    .regex(/^[^\x00-\x1f@]*$/)
+    .default(''),
+  items,
+});
+
 export const clubRouter = Router();
 clubRouter.use(
   rateLimit({ windowMs: 60000, limit: 2400, standardHeaders: true, legacyHeaders: false }),
@@ -50,27 +86,20 @@ clubRouter.post('/', async (req, res) => {
     const b = req.body,
       op = b.op,
       user = await member(req);
+    if (op === 'readGift') {
+      const share = await queryOne(
+        'SELECT card,expires_at FROM club_passport_shares WHERE token=$1 AND expires_at > now()',
+        [id.parse(b.token)],
+      );
+      return share ? res.json(share) : error(404, 'Ask for a new Fit Passport link.');
+    }
     if (op === 'init') {
       if (!user) return res.json({ auth: false, events: [], wardrobe: [] });
       const events = await query(
         'SELECT ' + eventCols + ' FROM club_events WHERE owner=$1 ORDER BY created DESC',
         [user.id],
       );
-      const pass = await queryOne('SELECT consent,rev FROM club_passports WHERE uid=$1', [user.id]);
-      const saved = await query(
-        "SELECT brand,product_name,size_label FROM profile_items WHERE profile_id=$1 AND (club_favorite OR $2) AND fit_rating='perfect' ORDER BY club_favorite DESC,id DESC",
-        [user.profile_id, !pass?.rev],
-      );
-      const wardrobe: Item[] = [];
-      for (const row of saved) {
-        const product = canonical(row.brand, row.product_name);
-        if (
-          products.includes(product) &&
-          sizes.includes(row.size_label) &&
-          !wardrobe.some((v) => v.product === product)
-        )
-          wardrobe.push({ product, size: row.size_label });
-      }
+      const { wardrobe, pass } = await wardrobeFor(user.id, user.profile_id);
       return res.json({
         auth: true,
         admin: admin(user.id),
@@ -150,6 +179,44 @@ clubRouter.post('/', async (req, res) => {
       });
     }
     if (!user) return error(401, 'Please sign in again.');
+    if (op === 'shareGet') {
+      const share = await queryOne(
+        'SELECT token,card,expires_at FROM club_passport_shares WHERE uid=$1 AND expires_at > now()',
+        [user.id],
+      );
+      return res.json({ share });
+    }
+    if (op === 'shareCreate') {
+      const card = giftCard.parse(b.card);
+      if (!card.items.length) return error(400, 'Choose at least one favorite.');
+      const { wardrobe } = await wardrobeFor(user.id, user.profile_id);
+      if (
+        !card.items.every((x) => wardrobe.some((y) => y.product === x.product && y.size === x.size))
+      )
+        return error(409, 'Your favorites changed. Reload before sharing.');
+      const previous = id.nullish().parse(b.previous);
+      await query('DELETE FROM club_passport_shares WHERE expires_at <= now()');
+      // A stale tab must not replace another link or recreate a revoked one.
+      const share = await queryOne(
+        (previous
+          ? "UPDATE club_passport_shares SET token=$2,card=$3,expires_at=now()+interval '30 days' WHERE uid=$1 AND token=$4"
+          : "INSERT INTO club_passport_shares(uid,token,card,expires_at) VALUES ($1,$2,$3,now()+interval '30 days') ON CONFLICT(uid) DO NOTHING") +
+          ' RETURNING token,card,expires_at',
+        [user.id, randomUUID(), JSON.stringify(card), ...(previous ? [previous] : [])],
+      );
+      return share
+        ? res.json({ share })
+        : error(409, 'Sharing changed. Reload before creating a link.');
+    }
+    if (op === 'shareRevoke') {
+      const removed = await queryOne(
+        'DELETE FROM club_passport_shares WHERE uid=$1 AND token=$2 RETURNING uid',
+        [user.id, id.parse(b.token)],
+      );
+      return removed
+        ? res.json({ share: null })
+        : error(404, 'Link unavailable. Reload to check sharing.');
+    }
     if (op === 'passport') {
       const refs = items.parse(b.items),
         opt = z.boolean().parse(b.consent);

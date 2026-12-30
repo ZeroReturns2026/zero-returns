@@ -10,5 +10,5 @@ await build({
   minify: true,
   define: { 'process.env.NODE_ENV': '"production"' },
 });
-for (const f of ['index.html', 'globals.css', 'gift.svg', 'polo.webp'])
+for (const f of ['index.html', 'globals.css', 'share.css', 'gift.svg', 'polo.webp'])
   await copyFile('club/' + f, 'dist/club/' + f);

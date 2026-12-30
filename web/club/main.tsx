@@ -1,3 +1,4 @@
+import { SharePanel, GuestView, Guide } from './Sharing';
 import { useState, useEffect, type ReactNode } from 'react';
 import {
   CalendarDays,
@@ -995,9 +996,12 @@ export default function Page() {
             <h2>Remember what fits.</h2>
             <p>
               Save the polos you love. Bring your sizes to the next event and compare styles when
-              shopping.
+              shopping. Share your favorites with someone picking out a gift.
             </p>
             {login}
+            <a className="link add" href="/club#guide">
+              See how it works
+            </a>
           </>
         ) : (
           <>
@@ -1043,6 +1047,7 @@ export default function Page() {
                 Include my favorites in group comparisons. I can turn this off anytime.
               </label>
             )}
+            <SharePanel items={closet} api={api} />
             <p className="divide">Signed in as {email}</p>
             <div className="actions">
               <a className="link" href="/profile">
@@ -1195,7 +1200,9 @@ export default function Page() {
         )}
 
         <footer>
-          Zero Returns · Club Apparel{' '}
+          <a className="link" href="/club#guide" target="_blank" rel="noreferrer">
+            How it works
+          </a>
           <span>
             {invited
               ? 'Keep your invitation private'
@@ -1320,4 +1327,15 @@ export default function Page() {
   );
 }
 
-createRoot(document.getElementById('app')!).render(<Page />);
+const route = new URLSearchParams(location.hash.slice(1));
+if (route.has('gift') || route.has('guide'))
+  window.addEventListener('hashchange', () => location.reload());
+createRoot(document.getElementById('app')!).render(
+  route.has('gift') ? (
+    <GuestView token={route.get('gift') || ''} mark={<Mark />} />
+  ) : route.has('guide') ? (
+    <Guide focus={route.get('guide') || ''} mark={<Mark />} />
+  ) : (
+    <Page />
+  ),
+);

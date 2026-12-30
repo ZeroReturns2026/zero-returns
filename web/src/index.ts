@@ -42,7 +42,7 @@ async function runMigrations() {
       // "already exists" is fine — means migration already ran
       if (!err.message?.includes('already exists')) {
         console.error(`[boot] Migration error in ${file}:`, err.message);
-        if (file.startsWith('008_')) throw err;
+        if (file.startsWith('008_') || file.startsWith('009_')) throw err;
       }
     }
   }

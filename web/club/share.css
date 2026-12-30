@@ -1,0 +1,118 @@
+.sharebox fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.sharebox legend {
+  font-weight: 700;
+  padding: 0;
+}
+.sharebox :is(label, .actions, input[readonly]),
+.publicbody select,
+.sharebox select {
+  margin-top: 12px;
+}
+.sharebox [role='status']:not(:empty) {
+  margin-top: 12px;
+  color: var(--green);
+  font-weight: bold;
+}
+.sharebox select,
+.publicbody select {
+  appearance: auto;
+  padding-right: 8px;
+}
+.sizesheet {
+  background: #f3f5ef;
+  border: 1px solid var(--line);
+  padding: clamp(16px, 3vw, 28px);
+  margin: 12px 0 20px;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.sizesheet h2,
+.publicbody h2 {
+  margin: 10px 0 18px;
+}
+.sizeentry,
+.story {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0;
+  border-top: 1px solid #d6ddd4;
+}
+.sizeentry strong {
+  margin-left: auto;
+  flex-shrink: 0;
+  background: var(--green);
+  color: white;
+  border-radius: 10px;
+  padding: 9px;
+  min-width: 50px;
+  text-align: center;
+  font-size: 1.2rem;
+}
+.story,
+.publicbar a {
+  text-decoration: none;
+  color: var(--green);
+}
+.story:first-of-type {
+  margin-top: 15px;
+}
+.story:hover b {
+  text-decoration: underline;
+}
+.story svg:last-child {
+  margin-left: auto;
+}
+.publicbody {
+  padding-bottom: 56px;
+}
+header .publicbar {
+  padding: 8px 0;
+}
+@media (max-width: 440px) {
+  .publicbar .brand {
+    font-size: 1.24rem;
+    gap: 4px;
+  }
+  .publicbar .link {
+    font-size: 0.82rem;
+  }
+}
+@media print {
+  body:has(.giftprint) {
+    background: white;
+    color: black;
+  }
+  body:has(.giftprint) :is(header, .hero, aside, button) {
+    display: none;
+  }
+  .publicbody,
+  .publicbody .grid,
+  .giftprint {
+    width: 100%;
+    display: block;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    border: none;
+  }
+  .sizeentry {
+    break-inside: avoid;
+    padding: 8px 0;
+  }
+  .sizeentry strong {
+    color: black;
+    background: white;
+    padding: 2px;
+  }
+  .giftprint .sizesheet {
+    background: white;
+    margin: 0;
+    padding: 12px;
+  }
+}

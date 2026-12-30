@@ -24,3 +24,12 @@ The starter catalog covers nine men's polo styles in sizes S–2XL. Confirm the 
 No mail provider is connected in this change. Invitations use CSV or clipboard. Password reset, verification and ownership recovery for legacy email-only profiles require a verified recovery flow before broad rollout. Existing login accounts can use their original passwords. Registration cannot claim an existing email-only profile. The older full wardrobe and new club favorites share a profile ID. Editing the club set preserves older stamps.
 
 A rollback can restore the previous app build without dropping tables. Keep the new schema and preserve any responses for reconciliation. Review access controls before restoring an older version of the legacy reporting routes.
+
+## Share My Passport and launch campaigns
+
+- Visit /club and save an exact polo and size. Open Share My Passport. Check the favorites to share, add an optional nickname, fit preference and design preferences, then check the preview. This does not opt anyone into group comparisons.
+- Create one read-only snapshot per account. Copy it or use the device share menu where supported. Open the link in a signed-out window and print a copy for the shop. Disable browser print headers and footers to keep the private URL off paper. Anyone with the link can view and forward it, so keep it out of public posts and campaign trackers.
+- The link expires in 30 days. Wardrobe edits do not change a shared snapshot. Replace or revoke it from the same panel. Previously printed or downloaded copies remain. Expired entries are inaccessible and cleared on subsequent link creation.
+- The recipient can compare another catalog style against up to three shared favorites. Estimates use the pilot threshold above. Only the selected saved items appear as worn.
+- After deployment use the public guide /club#guide. Campaign destinations are /club#guide=events for organizers, /club#guide=gifts for presents, /club#guide=trips for souvenirs and /club#guide=shopping for online shopping. Test deep links on mobile. Keep the fragment when adding campaign parameters. The example order and gift list are illustrative.
+- No ad pixels, affiliate redirects or paid placements are included.
