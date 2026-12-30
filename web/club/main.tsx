@@ -64,8 +64,13 @@ const empty: Player = {
   rev: 0,
 };
 const newItem = () => ({ product: '', size: '' });
+// An organizer can try a fitting in another tab without using their account there.
+const preview = new URLSearchParams(location.hash.slice(1)).has('preview');
+const session = preview ? sessionStorage : localStorage;
+const sessionKey = preview ? 'zrPreview' : 'zrToken';
+type Outing = Tour & { token: string; size: string | null };
 async function api(op: string, args: Record<string, unknown> = {}) {
-  const token = localStorage.getItem('zrToken');
+  const token = session.getItem(sessionKey);
   const login = ['login', 'register'].includes(op);
   const r = await fetch(login ? '/api/auth/' + op : '/api/club', {
     method: 'POST',
@@ -152,6 +157,9 @@ function Mark() {
   );
 }
 export default function Page() {
+  const [staging, stage] = useState(false);
+  const [outings, setOutings] = useState<Outing[]>([]);
+  const [syncError, setSyncError] = useState(false);
   const [page, go] = useState('fit'),
     [event, E] = useState<Tour>(blank),
     [player, P] = useState<Player>(empty),
@@ -245,11 +253,17 @@ export default function Page() {
   async function invite(data: Record<string, string>) {
     const result = await api('invite', data);
     start(result.event, result.player);
-    history.replaceState(null, '', '/club#player=' + result.player.token);
+    history.replaceState(
+      null,
+      '',
+      '/club#player=' + result.player.token + (preview ? '&preview' : ''),
+    );
   }
   async function account() {
     const info = await api('init');
     A(info.auth);
+    stage(!!info.staging);
+    setOutings(info.outings || []);
     Es(info.events);
     Email(info.email || '');
     Admin(!!info.admin);
@@ -274,7 +288,10 @@ export default function Page() {
         if (!t) throw Error('Ask for a current event link.');
         E(t);
         go('code');
-      } else if (hash.has('shop')) {
+      } else if (
+        hash.has('shop') ||
+        (!location.hash && location.pathname.replace(/\/$/, '') === '/club')
+      ) {
         go('shop');
         if (ctx.events.length) await dashboard(ctx.events[0]);
       } else go('pass');
@@ -289,6 +306,74 @@ export default function Page() {
     window.addEventListener('hashchange', back);
     return () => window.removeEventListener('hashchange', back);
   }, []);
+  useEffect(() => {
+    if (!auth || page !== 'shop' || !event.id || creating || busy || modal) return;
+    let stopped = false,
+      running = false;
+    async function sync() {
+      if (running || document.hidden) return;
+      running = true;
+      try {
+        const d = await api('roster', { id: event.id });
+        if (!stopped) {
+          R(d.players);
+          E(d.event);
+          S(d.saves);
+          setSyncError(false);
+        }
+      } catch {
+        if (!stopped) setSyncError(true);
+      } finally {
+        running = false;
+      }
+    }
+    const timer = setInterval(sync, 5000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [page, event.id, creating, auth, busy, modal]);
+  async function trial() {
+    if (!auth) {
+      const login = await api('register', {
+        email: 'outing-' + crypto.randomUUID() + '@example.test',
+        password: crypto.randomUUID(),
+      });
+      session.setItem(sessionKey, login.token);
+      await account();
+    }
+    const t = await api('create', {
+      title: 'Blue Bell Charity Invitational',
+      club: 'Fairway Scholars Fund',
+      product: products[0],
+      deadline: new Date(Date.now() + 35 * 86400000).toISOString().slice(0, 10),
+      roster: ['Jamie Parker', 'Drew Allen', 'Morgan Lee', 'Sam Brooks', 'Casey Ellis'].map(
+        (player) => ({ player, role: 'Guest' }),
+      ),
+    });
+    await dashboard(t);
+    window.scrollTo(0, 0);
+  }
+  const tryOuting = staging && (
+    <div className="zr-trial">
+      <span className="eyebrow">Practice outing</span>
+      <h3>Blue Bell Charity Invitational</h3>
+      <p>
+        Start with five fictional golfers and a Peter Millar polo. Open a fitting to try each
+        invitation. No emails will go out.
+      </p>
+      <button className="btn" disabled={busy} onClick={() => act(trial)}>
+        Start five-golfer test
+      </button>
+      {!auth && (
+        <small>
+          This creates a temporary organizer login in this browser. Signing out ends access.
+        </small>
+      )}
+    </div>
+  );
   async function dashboard(t: Tour, op = 'roster', extra: Record<string, unknown> = {}) {
     const d = await api(op, { id: t.id, ...extra });
     E(d.event);
@@ -411,7 +496,7 @@ export default function Page() {
   async function sign(form: HTMLFormElement) {
     const data = Object.fromEntries(new FormData(form));
     const result = await api(modal, { ...data, invitation: invited ? player.token : undefined });
-    localStorage.setItem('zrToken', result.token);
+    session.setItem(sessionKey, result.token);
     const context = await account();
     Y('');
     if (page === 'shop' && context.events.length) await dashboard(context.events[0]);
@@ -467,14 +552,15 @@ export default function Page() {
       </button>
     </form>
   );
-  const title = page === 'shop' ? 'Pro shop' : page === 'pass' ? 'Fit Passport' : event.title;
+  const title =
+    page === 'shop' ? 'Event dashboard' : page === 'pass' ? 'Fit Passport' : event.title;
   const nav = (key: string, label: string, icon: ReactNode) => (
     <button
       className={page === key ? 'active' : ''}
       disabled={busy}
       onClick={() => {
         if (page === key) return;
-        if (!invited) history.replaceState(null, '', key === 'shop' ? '/club#shop' : '/club');
+        if (!invited) history.replaceState(null, '', key === 'shop' ? '/club#shop' : '/profile');
         if (key === 'shop' && events.length) act(() => dashboard(events[0]));
         else navigate(key);
       }}
@@ -682,6 +768,24 @@ export default function Page() {
           )}
           <div className="divide">
             <h3>Keep your favorites for next time</h3>
+            {auth && (
+              <button
+                className="outline add"
+                disabled={busy}
+                onClick={() =>
+                  act(async () => {
+                    const keep = !outings.some((o) => o.token === player.token);
+                    await api('bookmark', { token: player.token, keep });
+                    setOutings((await api('init')).outings);
+                    flash(keep ? 'Saved to My events.' : 'Removed from My events.');
+                  })
+                }
+              >
+                {outings.some((o) => o.token === player.token)
+                  ? 'Remove from My events'
+                  : 'Save to My events'}
+              </button>
+            )}
             <p>
               Save the styles you love for future events and shopping. Your wardrobe stays separate
               from the club’s order.
@@ -844,6 +948,7 @@ export default function Page() {
 
   const shop = !auth ? (
     <section className="card main builder">
+      {tryOuting}
       <h2>Manage event apparel</h2>
       <p>
         Create an account to set up an event, issue private player links and collect sizes before
@@ -855,6 +960,7 @@ export default function Page() {
     builder
   ) : !events.length ? (
     <section className="card main builder">
+      {tryOuting}
       <h2>Plan your first event</h2>
       <p>Choose a polo and paste your roster to create personal fitting links.</p>
       <button className="btn" onClick={() => N(true)}>
@@ -949,7 +1055,14 @@ export default function Page() {
       </section>
       <section className="card main roster">
         <div className="row">
-          <h2>Player roster</h2>
+          <div>
+            <h2>Player roster</h2>
+            <small role="status">
+              {syncError
+                ? 'Refresh failed. Check your connection.'
+                : 'Updates every 5 seconds while open'}
+            </small>
+          </div>
           <button className="link" onClick={() => act(() => dashboard(event))}>
             <RefreshCw /> Refresh
           </button>
@@ -978,7 +1091,7 @@ export default function Page() {
             <button
               className="link"
               onClick={() => {
-                window.open(url(p), '_blank', 'noopener,noreferrer');
+                window.open(url(p) + (staging ? '&preview' : ''), '_blank', 'noopener,noreferrer');
               }}
             >
               Open fitting
@@ -1008,14 +1121,40 @@ export default function Page() {
   );
 
   const pass = (
-    <div className="grid">
+    <div className="grid zr-pass">
       <section className="card main">
+        <div className="zr-card">
+          <div className="row">
+            <span>ZERO RETURNS</span>
+            <Mark />
+          </div>
+          <h2>
+            {auth
+              ? prefs.shape
+                ? prefs.shape + ' fit'
+                : 'My golf wardrobe'
+              : 'Your fit, on file.'}
+          </h2>
+          <div className="zr-line">
+            {auth ? (
+              <>
+                <b>
+                  {favorites.length} {favorites.length === 1 ? 'favorite' : 'favorites'}
+                </b>
+                <span>{closet.length} polos</span>
+                <span>{outings.length} events</span>
+              </>
+            ) : (
+              'GOLF COLLECTION  /  FIT PASSPORT'
+            )}
+          </div>
+        </div>
         {!auth ? (
           <>
-            <h2>Remember what fits.</h2>
+            <h2>Start with a polo you own.</h2>
             <p>
-              Save the polos you love. Bring your sizes to the next event and compare styles when
-              shopping. Share your favorites with someone picking out a gift.
+              Tell us the brand, cut and size, then rate how it feels. Compare your favorites with
+              other styles or share a short list for gifts.
             </p>
             {login}
             <a className="link add" href="/club#guide">
@@ -1031,6 +1170,17 @@ export default function Page() {
               save={(next) => act(() => passport(closet, consent, labels, next))}
             />
             <h2>My polos</h2>
+            {!!favorites.length && (
+              <div className="zr-faves">
+                <h3>My favorites</h3>
+                {favorites.map((x) => (
+                  <div className="row" key={x.product}>
+                    <span>{x.product}</span>
+                    <b>{x.size}</b>
+                  </div>
+                ))}
+              </div>
+            )}
             <p>
               Keep what you wear, even when the fit isn’t perfect. Only favorites count toward
               comparisons.
@@ -1092,7 +1242,7 @@ export default function Page() {
             />
             <p className="divide">Signed in as {email}</p>
             <div className="actions">
-              <a className="link" href="/profile">
+              <a className="link" href="/wardrobe">
                 Full wardrobe
               </a>
               {administrator && <a href="/dashboard">Admin reports</a>}
@@ -1108,6 +1258,29 @@ export default function Page() {
           prefs={prefs}
           compare={(target, items) => api('match', { target, items, preferences: prefs })}
         />
+        {auth && (
+          <div className="divide zr-outings">
+            <h2>My events</h2>
+            {!outings.length && (
+              <p>After you choose a size, save the outing from your confirmation screen.</p>
+            )}
+            {outings.map((o) => (
+              <div key={o.token}>
+                <b>{o.title}</b>
+                <small>{o.product}</small>
+                <span>
+                  {o.size || 'No size yet'} · {closed(o) ? 'Closed' : 'Due ' + fmt(o.deadline)}
+                </span>
+                <a
+                  className="link add"
+                  href={'/club#player=' + o.token + (preview ? '&preview' : '')}
+                >
+                  Open fitting →
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
         {invited && (
           <button className="link add" onClick={() => navigate('fit')}>
             Return to fitting
@@ -1127,6 +1300,11 @@ export default function Page() {
   return (
     <>
       <header>
+        {staging && (
+          <div className="zr-strip">
+            {preview ? 'Golfer preview' : 'Test site'} · Use fictional details only
+          </div>
+        )}
         <div className="wrap row">
           <div className="brand">
             <Mark />
@@ -1136,14 +1314,14 @@ export default function Page() {
             <nav>
               {invited && nav('fit', 'Fitting', <Shirt />)}
               {nav('pass', 'Fit Passport', <BookOpen />)}
-              {!invited && nav('shop', 'Pro shop', <Store />)}
+              {!invited && nav('shop', 'Events', <Store />)}
             </nav>
           )}
           {auth ? (
             <button
               className="link"
               onClick={() => {
-                localStorage.removeItem('zrToken');
+                session.removeItem(sessionKey);
                 location.reload();
               }}
             >

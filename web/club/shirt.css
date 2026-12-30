@@ -314,3 +314,104 @@
     font-size: 13px;
   }
 }
+
+.zr-strip {
+  text-align: center;
+  background: #e9dfbf;
+  color: #3c4028;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  padding: 6px;
+}
+.zr-trial,
+.zr-faves {
+  padding: 22px;
+  background: #f3f6ee;
+  border-radius: 14px;
+  margin-bottom: 26px;
+  text-align: left;
+}
+.zr-trial h3,
+.zr-faves .row {
+  margin-top: 12px;
+}
+.zr-trial small {
+  margin-top: 12px;
+  display: block;
+}
+.zr-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 16px;
+  padding: 22px 27px;
+  margin-bottom: 26px;
+  color: #f9f2df;
+  background: linear-gradient(107deg, #062e27 23%, #155846 100%);
+  box-shadow: 0 9px 18px #133d2922;
+}
+.zr-card:after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -40% -18% -55% 30%;
+  background: repeating-radial-gradient(
+    ellipse at 70% 62%,
+    transparent 0 11px,
+    #fce8ad30 12px,
+    transparent 13px 16px
+  );
+  transform: rotate(-28deg);
+}
+.zr-card .row,
+.zr-line {
+  letter-spacing: 2px;
+  color: #ecd9a4;
+  font: bold 11px Arial;
+}
+.zr-card svg {
+  width: 31px;
+  height: 35px;
+}
+.zr-card h2 {
+  color: inherit;
+  margin: 27px 0 17px;
+  font: normal clamp(28px, 4vw, 44px) Georgia;
+  letter-spacing: -1px;
+}
+.zr-line {
+  border-top: 1px solid #ffffff45;
+  padding-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 15px;
+  letter-spacing: 0.8px;
+}
+.zr-faves .row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  border-top: 1px solid #d9e1d7;
+  padding-top: 10px;
+}
+.zr-outings > div {
+  padding: 16px 0;
+  border-bottom: 1px solid #d9e1d7;
+}
+.zr-outings small {
+  display: block;
+  margin: 8px 0;
+}
+.zr-pass > section,
+.zr-pass > aside {
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .zr-card,
+  .zr-trial {
+    padding: 16px;
+  }
+  .zr-line {
+    gap: 10px;
+    font-size: 10px;
+  }
+}

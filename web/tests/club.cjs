@@ -138,8 +138,18 @@ test('Club release rehearsal', async (t) => {
   assert.equal((await club('roster', { id: second.id }, owner.token)).saves, 0);
   await club('save', { token, size: 'L', rev: 2 }, null, 409);
   await club('feedback', { token, outcome: 'Just right', rev: 2 });
+  await club('bookmark', { token, keep: true }, null, 401);
+  await club('bookmark', { token, keep: true }, golfer.token);
+  assert.equal((await club('init', {}, golfer.token)).outings[0].size, 'M');
+  assert.equal((await club('init', {}, owner.token)).outings.length, 0);
   await club('reissue', { id: first.id, token }, owner.token);
   await club('invite', { token }, null, 404);
+  assert.equal((await club('init', {}, golfer.token)).outings.length, 0);
+  await http
+    .get('/profile')
+    .expect(200)
+    .expect(/club\/app.js/);
+  await http.get('/ready').expect(200);
   const profile = golfer.user.profileId;
   await db.query(
     "INSERT INTO profile_items(profile_id,brand,product_name,size_label,fit_rating) VALUES ($1,'Other','Hoodie','XL','perfect')",
@@ -257,7 +267,7 @@ test('Club release rehearsal', async (t) => {
   await http.get('/club/wardrobe.js').expect(200);
   await http.get('/club/shirt.css').expect(200);
   await http
-    .get('/profile')
+    .get('/wardrobe')
     .expect(200)
     .expect(/shirtFields/);
   const saveProfile = (items) =>

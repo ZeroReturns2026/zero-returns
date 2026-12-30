@@ -126,7 +126,8 @@ clubRouter.post('/', async (req, res) => {
       return share ? res.json(share) : error(404, 'Ask for a new Fit Passport link.');
     }
     if (op === 'init') {
-      if (!user) return res.json({ auth: false, events: [], wardrobe: [] });
+      const staging = process.env.ZR_STAGING === '1';
+      if (!user) return res.json({ staging, auth: false, events: [], wardrobe: [] });
       const events = await query(
         'SELECT ' + eventCols + ' FROM club_events WHERE owner=$1 ORDER BY created DESC',
         [user.id],
@@ -134,6 +135,13 @@ clubRouter.post('/', async (req, res) => {
       const { wardrobe, pass } = await wardrobeFor(user.id, user.profile_id);
       return res.json({
         auth: true,
+        staging,
+        outings: await query(
+          `SELECT e.title,e.club,e.product,e.deadline::text,e.locked,p.size,p.token
+          FROM club_bookmarks b JOIN club_players p ON p.token=b.token JOIN club_events e ON e.id=p.event
+          WHERE b.uid=$1 ORDER BY e.deadline DESC`,
+          [user.id],
+        ),
         admin: admin(user.id),
         email: user.email,
         events,
@@ -217,6 +225,17 @@ clubRouter.post('/', async (req, res) => {
       return res.json(summarize(result, sizes));
     }
     if (!user) return error(401, 'Please sign in again.');
+    if (op === 'bookmark') {
+      const token = id.parse(b.token);
+      if (z.boolean().parse(b.keep)) {
+        const found = await queryOne(
+          'INSERT INTO club_bookmarks(uid,token) SELECT $1,token FROM club_players WHERE token=$2 ON CONFLICT(uid,token) DO UPDATE SET token=excluded.token RETURNING uid',
+          [user.id, token],
+        );
+        if (!found) return error(404, 'Ask for a current invitation.');
+      } else await query('DELETE FROM club_bookmarks WHERE uid=$1 AND token=$2', [user.id, token]);
+      return res.json({ ok: true });
+    }
     if (op === 'shareGet') {
       const share = await queryOne(
         'SELECT token,card,expires_at FROM club_passport_shares WHERE uid=$1 AND expires_at > now()',

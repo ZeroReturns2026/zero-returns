@@ -42,7 +42,7 @@ async function runMigrations() {
       // "already exists" is fine — means migration already ran
       if (!err.message?.includes('already exists')) {
         console.error(`[boot] Migration error in ${file}:`, err.message);
-        if (file.startsWith('008_') || file.startsWith('009_')) throw err;
+        if (Number(file.slice(0,3)) >= 8) throw err;
       }
     }
   }
@@ -80,13 +80,27 @@ export function makeApp() {
 
   // Railway routes traffic through its edge proxy.
   if (process.env.RAILWAY_ENVIRONMENT) app.set('trust proxy',1);
-  app.use(['/club','/api/club','/api/auth','/api/profiles','/api/passport','/api/conversions','/dashboard'],(req,res,next)=>{
+  app.get('/ready', async (_req,res) => {
+    try {
+      await queryOne('SELECT b.uid,p.wear_review FROM club_bookmarks b CROSS JOIN profile_items p LIMIT 0');
+      res.sendStatus(200);
+    } catch { res.sendStatus(503); }
+  });
+  if (process.env.ZR_STAGING === '1') {
+    app.use((req,res,next)=>{
+      res.set('X-Robots-Tag','noindex, nofollow');
+      if(req.path==='/') return res.redirect('/club#shop');
+      if(!/^\/(club|profile|wardrobe|assets|api\/(club|auth|profiles|passport))(\/|$)/.test(req.path)) return res.sendStatus(404);
+      next();
+    });
+  }
+  app.use(['/club','/profile','/wardrobe','/api/club','/api/auth','/api/profiles','/api/passport','/api/conversions','/dashboard'],(req,res,next)=>{
     res.set({'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','X-Frame-Options':'DENY'});
     if(req.get('sec-fetch-site')==='cross-site' && req.method!=='GET')return res.sendStatus(403);
     next()
   });
   app.use('/club',express.static(path.resolve(__dirname,'../club'),{redirect:false,index:false}));
-  app.get('/club',(_req,res)=>res.sendFile(path.resolve(__dirname,'../club/index.html')));
+  app.get(['/club','/profile'],(_req,res)=>res.sendFile(path.resolve(__dirname,'../club/index.html')));
   app.use('/api/club',express.json({limit:'200kb'}),clubRouter);
 
   // CORS + Chrome Private Network Access.
@@ -133,7 +147,7 @@ export function makeApp() {
   app.get(['/assets/logo-dark.jpg','/assets/logo-light.jpg'],(req,res)=>res.sendFile(path.resolve(__dirname,path.basename(req.path))));
 
   // Serve the standalone profile app
-  app.get('/profile', (_req, res) => {
+  app.get('/wardrobe', (_req, res) => {
     res.sendFile(path.resolve(__dirname, 'profile-app.html'));
   });
 
@@ -146,7 +160,7 @@ export function makeApp() {
 if (require.main === module) (async () => {
   secret();
   await runMigrations();
-  await seedIfEmpty();
+  if(process.env.ZR_STAGING !== '1') await seedIfEmpty();
 
   const app = makeApp();
   const port = Number(process.env.PORT ?? 3000);

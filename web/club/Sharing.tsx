@@ -269,7 +269,7 @@ function Frame({
           <a className="brand" href="/club#guide">
             {mark} Zero Returns
           </a>
-          <a className="link" href="/club">
+          <a className="link" href="/profile">
             My Passport
           </a>
         </div>
@@ -393,7 +393,7 @@ export function GuestView({ token, mark }: { token: string; mark: ReactNode }) {
             <h2>Shopping for a gift?</h2>
             <p>Start with a listed style and size. Keep the color or club logo a surprise.</p>
             <Compare items={view.card.items} fit={view.card.fit} />
-            <a className="link" href="/club">
+            <a className="link" href="/profile">
               Create my own Fit Passport →
             </a>
           </aside>
@@ -424,7 +424,7 @@ const scenarios = [
     headline: 'Surprise him with the color.',
     text: 'Ask for a Fit Passport before a birthday or Father’s Day. Open the link without an account, find a favorite brand and cut, then choose the design yourself.',
     action: 'Make my gift list',
-    href: '/club',
+    href: '/profile',
   },
   {
     id: 'trips',
@@ -433,7 +433,7 @@ const scenarios = [
     headline: 'Bring home the right size.',
     text: 'Heading to a bucket-list course? Ask your friend to share a Passport. Print it before the trip and show the pro shop the exact polo line and size to look for.',
     action: 'Share my sizes',
-    href: '/club',
+    href: '/profile',
   },
   {
     id: 'shopping',
@@ -442,7 +442,7 @@ const scenarios = [
     headline: 'Medium here. Large there.',
     text: 'Save the brand, line and size of a polo you love. When you shop online, check the label against your favorites. Compare a new style when enough similar shoppers agree.',
     action: 'Save my first polo',
-    href: '/club',
+    href: '/profile',
   },
 ];
 export function Guide({ focus, mark }: { focus: string; mark: ReactNode }) {
@@ -516,7 +516,7 @@ export function Guide({ focus, mark }: { focus: string; mark: ReactNode }) {
               </p>
             </>
           )}
-          <a href="/club" className="link">
+          <a href="/profile" className="link">
             Build my Fit Passport →
           </a>
         </aside>
