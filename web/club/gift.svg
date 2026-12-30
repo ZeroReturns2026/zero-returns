@@ -1,0 +1,13 @@
+<svg width="260" height="216" viewBox="0 0 260 216" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<pattern id="p" width="10" height="6" patternUnits="userSpaceOnUse"><rect width="10" height="6" fill="#93b5d3"/><rect width="10" height="1.2" fill="#edf4ff" y="3"/></pattern>
+<linearGradient id="l"><stop stop-color="#183950" stop-opacity=".22"/><stop offset=".19" stop-color="white" stop-opacity=".24"/><stop offset=".45" stop-color="white" stop-opacity=".1"/><stop offset=".76" stop-color="#1b4368" stop-opacity=".05"/><stop offset="1" stop-color="#102943" stop-opacity=".28"/></linearGradient>
+<path id="shirt" d="M105 20 63 34Q53 38 49 49L31 90 66 105 74 90 72 191Q130 198 188 191L186 90 194 105 229 90 211 49Q207 38 197 34L155 20Z"/>
+</defs>
+<g stroke="#4d7190" stroke-width=".8" stroke-linejoin="round"><use href="#shirt" fill="url(#p)"/><use href="#shirt" fill="url(#l)" stroke="none"/>
+<path d="M62 35Q79 64 74 90M198 35Q181 64 186 90M33 85 68 100M192 100 227 85M72 186Q130 193 188 186" fill="none"/>
+<rect x="125" y="36" width="10" height="51" rx="1" fill="#99bcd9"/>
+<path d="M105 20Q130 9 155 20L130 51Z" fill="#4e7596"/>
+<path d="M105 20Q130 9 155 20L154 30Q130 22 106 30Z" fill="#85a8c9"/>
+<path d="M105 20L97 33 113 60 129 48Q107 34 105 20M155 20L163 33 147 60 131 48Q153 34 155 20" fill="#abc9e3"/>
+<g fill="white"><circle cx="130" cy="55" r="2"/><circle cx="130" cy="68" r="2"/><circle cx="130" cy="81" r="2"/></g></g></svg>

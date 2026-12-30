@@ -1,3 +1,5 @@
+import { clubRouter } from './routes/club';
+import { guard, secret } from './access';
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -40,6 +42,7 @@ async function runMigrations() {
       // "already exists" is fine — means migration already ran
       if (!err.message?.includes('already exists')) {
         console.error(`[boot] Migration error in ${file}:`, err.message);
+        if (file.startsWith('008_')) throw err;
       }
     }
   }
@@ -72,15 +75,23 @@ async function seedIfEmpty() {
   }
 }
 
-// Boot: run migrations, seed, then start server
-(async () => {
-  await runMigrations();
-  await seedIfEmpty();
-
+export function makeApp() {
   const app = express();
+
+  // Railway routes traffic through its edge proxy.
+  if (process.env.RAILWAY_ENVIRONMENT) app.set('trust proxy',1);
+  app.use(['/club','/api/club','/api/auth','/api/profiles','/api/passport','/api/conversions','/dashboard'],(req,res,next)=>{
+    res.set({'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','X-Frame-Options':'DENY'});
+    if(req.get('sec-fetch-site')==='cross-site' && req.method!=='GET')return res.sendStatus(403);
+    next()
+  });
+  app.use('/club',express.static(path.resolve(__dirname,'../club'),{redirect:false,index:false}));
+  app.get('/club',(_req,res)=>res.sendFile(path.resolve(__dirname,'../club/index.html')));
+  app.use('/api/club',express.json({limit:'200kb'}),clubRouter);
 
   // CORS + Chrome Private Network Access.
   app.use((req, res, next) => {
+    if (/^\/api\/(auth|profiles|passport|conversions)(\/|$)/i.test(req.path)) return next();
     const origin = req.headers.origin || '*';
     res.header('Access-Control-Allow-Origin', origin);
     res.header('Access-Control-Allow-Credentials', 'true');
@@ -113,13 +124,13 @@ async function seedIfEmpty() {
   app.use('/api/reference-items', referenceItemsRouter);
   app.use('/api/recommend', recommendRouter);
   app.use('/api/events', eventsRouter);
-  app.use('/api/conversions', conversionsRouter);
-  app.use('/api/profiles', profilesRouter);
+  app.use('/api/conversions', guard, conversionsRouter);
+  app.use('/api/profiles', guard, profilesRouter);
   app.use('/api/auth', authRouter);
-  app.use('/api/passport', passportRecsRouter);
+  app.use('/api/passport', guard, passportRecsRouter);
 
   // Serve static assets (logos, etc.)
-  app.use('/assets', express.static(path.resolve(__dirname)));
+  app.get(['/assets/logo-dark.jpg','/assets/logo-light.jpg'],(req,res)=>res.sendFile(path.resolve(__dirname,path.basename(req.path))));
 
   // Serve the standalone profile app
   app.get('/profile', (_req, res) => {
@@ -129,6 +140,15 @@ async function seedIfEmpty() {
   // Shopify webhooks (raw body for HMAC verification)
   app.use('/webhooks', webhookRouter);
 
+  return app;
+}
+
+if (require.main === module) (async () => {
+  secret();
+  await runMigrations();
+  await seedIfEmpty();
+
+  const app = makeApp();
   const port = Number(process.env.PORT ?? 3000);
   app.listen(port, () => {
     console.log(`[zero-returns] backend listening on http://localhost:${port}`);

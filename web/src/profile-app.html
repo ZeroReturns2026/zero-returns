@@ -701,7 +701,7 @@
 <body>
 <div class="top-bar" id="topBar">
   <span><a id="authToggle">Log in</a></span>
-  <span><a id="lookupToggle">Find my passport</a></span>
+  <span><a id="lookupToggle" href="/club">Fit Passport</a></span>
 </div>
 <div class="top-bar" id="loggedInBar" style="display:none">
   <span class="greeting">Logged in as <strong id="loggedInEmail"></strong></span>
@@ -718,7 +718,7 @@
   <input type="text" id="regFirstName" placeholder="First name" autocomplete="given-name">
   <input type="text" id="regLastName" placeholder="Last name" autocomplete="family-name">
   <input type="email" id="regEmail" placeholder="Email" autocomplete="email">
-  <input type="password" id="regPassword" placeholder="Password (6+ characters)" autocomplete="new-password">
+  <input type="password" id="regPassword" placeholder="Password (12+ characters)" autocomplete="new-password">
   <button id="registerBtn">Create Account</button>
   <div class="err" id="registerError"></div>
   <div class="toggle-row">Already have an account? <a id="switchToLogin">Log in</a></div>
@@ -903,6 +903,7 @@
   function validateStep(n) {
     formError.style.display = "none";
     if (n === 1) {
+      if (!authToken) { closeAllPanels(); registerPanel.classList.add("open"); window.scrollTo(0,0); return false; }
       var email = document.getElementById("email").value.trim();
       if (!email) { showError("Email is required to continue."); document.getElementById("email").focus(); return false; }
       if (!/^\S+@\S+\.\S+$/.test(email)) { showError("Please enter a valid email address."); return false; }
@@ -941,12 +942,12 @@
     authToken = token; localStorage.setItem("zrToken", token);
     loggedInEmail = (email || "").toLowerCase();
     topBar.style.display = "none"; loggedInBar.style.display = "flex";
-    document.getElementById("loggedInEmail").textContent = email;
+    document.getElementById("loggedInEmail").textContent = email; document.getElementById("email").readOnly = true;
     closeAllPanels();
     setFindSizeVisibility();
   }
   function setLoggedOut() {
-    authToken = null; localStorage.removeItem("zrToken");
+    document.getElementById("email").readOnly=false; authToken = null; localStorage.removeItem("zrToken");
     loggedInEmail = null;
     topBar.style.display = "flex"; loggedInBar.style.display = "none";
     closeAllPanels();
@@ -1010,7 +1011,7 @@
     var password = document.getElementById("regPassword").value;
     var errEl = document.getElementById("registerError"); errEl.style.display = "none";
     if (!email || !password) { errEl.textContent = "Email and password required."; errEl.style.display = "block"; return; }
-    if (password.length < 6) { errEl.textContent = "Password must be at least 6 characters."; errEl.style.display = "block"; return; }
+    if (password.length < 12) { errEl.textContent = "Password must be at least 12 characters."; errEl.style.display = "block"; return; }
     this.disabled = true; this.textContent = "..."; var btn = this;
     fetch(API + "/api/auth/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: email, password: password, firstName: firstName, lastName: lastName }) })
       .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })

@@ -1,14 +1,14 @@
 {
   "name": "hey-tailor-web",
   "version": "0.1.0",
-  "description": "Hey Tailor backend — Express + SQLite (node:sqlite) + recommendation engine",
+  "description": "Zero Returns | Fit Passport, pro shop and sizing API",
   "main": "dist/index.js",
   "engines": {
     "node": ">=22.5.0"
   },
   "scripts": {
     "dev": "tsx watch --no-warnings src/index.ts",
-    "build": "tsc && node -e \"const fs=require('fs'),p=require('path');['profile-app.html','dashboard.html','logo-light.jpg','logo-dark.jpg'].forEach(f=>{const s=p.join('src',f),d=p.join('dist','src',f);if(fs.existsSync(s))fs.copyFileSync(s,d)})\"",
+    "build": "tsc && node -e \"const fs=require('fs'),p=require('path');['profile-app.html','dashboard.html','logo-light.jpg','logo-dark.jpg'].forEach(f=>{const s=p.join('src',f),d=p.join('dist','src',f);if(fs.existsSync(s))fs.copyFileSync(s,d)})\" && node club/build.mjs",
     "start": "node --no-warnings dist/src/index.js",
     "migrate": "tsx --no-warnings scripts/migrate.ts",
     "seed": "tsx --no-warnings scripts/seed.ts",
@@ -16,24 +16,35 @@
     "references:sync": "tsx --no-warnings scripts/sync-references.ts",
     "admin": "tsx --no-warnings scripts/admin.ts",
     "survey:import": "tsx --no-warnings scripts/import-survey.ts",
-    "backfill:normalize": "tsx --no-warnings scripts/backfill-normalize.ts"
+    "backfill:normalize": "tsx --no-warnings scripts/backfill-normalize.ts",
+    "test:club": "npm run build && tsc -p club && node --test tests/club.cjs"
   },
   "dependencies": {
     "@types/pg": "^8.20.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
+    "esbuild": "^0.27.7",
     "exceljs": "^4.4.0",
     "express": "^4.19.2",
+    "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.3",
-    "pg": "^8.20.0"
+    "lucide-react": "^1.31.0",
+    "pg": "^8.20.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/bcryptjs": "^2.4.6",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "supertest": "^7.3.2",
     "tsx": "^4.16.2",
     "typescript": "^5.5.3"
   }

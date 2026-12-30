@@ -1,0 +1,26 @@
+# Zero Returns club pilot
+
+The new pages use the existing Express service and PostgreSQL account IDs. No external app account is needed for a player to respond. Registration uses an email address as the username. A golfer can create an account during a fitting or after confirming a size.
+
+## Staging
+
+1. Use the feature branch with an isolated PostgreSQL database. Check the hostname in the environment reference before deploying. Do not point staging at a production database or copy live customer records.
+2. Set the service root to /web and use Node 22.5 or newer. Set DATABASE_URL and an independent, randomly generated JWT_SECRET in the hosting platform. Include development dependencies during the build. To enable aggregate reports, set ZR_ADMIN_IDS to a comma-separated list of verified numeric auth_users IDs. With no list, global reports remain closed.
+3. Build with `npm ci --include=dev && npm run build` from web. Start with `npm start`. The existing startup runner applies SQL migrations. The new migration adds event, player and opt-in records, plus a flag on profile_items. Check startup logs for all migrations. Keep a verified database backup before production release.
+4. Confirm / returns a healthy response. Run `npm run test:club` from web against the bundled temporary PostgreSQL test engine. Test a new account and a returning account on two devices before external invitations.
+
+## Walkthrough
+
+- Go to /club#shop and register the organizer. Choose New event, an exact polo and an Eastern deadline. Paste one player per line. An optional role follows a vertical bar or tab. Use unique names or registration IDs. Limit 500 per event.
+- Open Invite players. The CSV includes a message, personal link and private code per player. Send one row per person through the existing mail system. Alternatively, share the group link and deliver codes individually. Never send the entire invitations file to players. The holder of a personal link can view and revise that selection. Reissue a link after a misdirected invitation.
+- In a separate browser open a personal invitation. Try the fit comparison or choose a size. Test a correction and a try-on. Choose Create free account. Save favorite styles to /club. Sharing with the comparison pool is optional. Check the new account count on the organizer roster. It counts registrations attributed to an invitation, not verified attendance or email opens.
+- Refresh the organizer roster, resolve outstanding requests and lock the order. The order totals download omits names. The separate roster export includes players and unresolved entries. Re-open the same invitation after delivery to rate fit.
+- Verify that an unrelated organizer cannot read or edit another event and that the legacy /dashboard reports and exports are inaccessible without authorization.
+
+## Limits and release checks
+
+The starter catalog covers nine men's polo styles in sizes S–2XL. Confirm the vendor's size run before setting up an event. Only consenting accounts with exact matching favorites count. A suggestion requires at least 10 matches and 65% agreement. These are unvalidated pilot thresholds. An order is never treated as a confirmed favorite automatically.
+
+No mail provider is connected in this change. Invitations use CSV or clipboard. Password reset, verification and ownership recovery for legacy email-only profiles require a verified recovery flow before broad rollout. Existing login accounts can use their original passwords. Registration cannot claim an existing email-only profile. The older full wardrobe and new club favorites share a profile ID. Editing the club set preserves older stamps.
+
+A rollback can restore the previous app build without dropping tables. Keep the new schema and preserve any responses for reconciliation. Review access controls before restoring an older version of the legacy reporting routes.

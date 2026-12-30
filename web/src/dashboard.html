@@ -390,6 +390,7 @@
   </style>
 </head>
 <body>
+<div style="padding:12px;text-align:center;background:white"><a href="/club#shop">Open event dashboard</a> · <a href="/club">Sign in</a> to access authorized reports</div>
 
 <div class="header">
   <h1><span>Zero Returns</span> — Merchant Dashboard</h1>
@@ -427,7 +428,7 @@
   let data;
 
   try {
-    const res = await fetch(API + '/api/conversions');
+    const res = await fetch(API + '/api/conversions',{headers:{Authorization:'Bearer '+(localStorage.getItem('zrToken')||'')}});
     data = await res.json();
   } catch (err) {
     document.getElementById('app').innerHTML =
@@ -789,7 +790,7 @@ async function loadProfiles() {
   const container = document.getElementById('profiles-app');
 
   try {
-    const res = await fetch(API + '/api/profiles');
+    const res = await fetch(API + '/api/profiles',{headers:{Authorization:'Bearer '+(localStorage.getItem('zrToken')||'')}});
     const data = await res.json();
     const profiles = data.profiles || [];
 
@@ -811,7 +812,7 @@ async function loadProfiles() {
 
     // Export button
     html += '<div style="text-align:right;margin-bottom:16px;">';
-    html += '<a href="/api/profiles/export" style="display:inline-block;padding:10px 20px;background:#059669;color:#fff;border-radius:8px;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;">Export to Excel</a>';
+    html += '<a href="#" id="adminExport" style="display:inline-block;padding:10px 20px;background:#059669;color:#fff;border-radius:8px;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;">Export to Excel</a>';
     html += '</div>';
 
     // Summary KPIs
@@ -899,5 +900,13 @@ function escG(s) {
   );
 }
 </script>
-</body>
+<script>
+document.addEventListener('click',async function(e){
+ if(e.target.id!=='adminExport')return;
+ e.preventDefault();
+ const r=await fetch('/api/profiles/export',{headers:{Authorization:'Bearer '+(localStorage.getItem('zrToken')||'')}});
+ if(!r.ok)return alert('Administrator sign-in required');
+ const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download='profiles.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+})
+</script></body>
 </html>

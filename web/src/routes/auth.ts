@@ -1,11 +1,14 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { secret } from '../access';
+import { rateLimit } from 'express-rate-limit';
 import { query, queryOne } from '../db';
 
 export const authRouter = Router();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'zero-returns-dev-secret-change-in-prod';
+authRouter.use((_req,res,next)=>{res.set('Cache-Control','no-store');next()});
+authRouter.use(['/login','/register'],rateLimit({windowMs: 15*60000, limit: 15, skipSuccessfulRequests:true, message:{error:'Too many attempts. Try again later.'}}));
 const JWT_EXPIRES_IN = '30d'; // Stay logged in for 30 days
 
 interface AuthUser {
@@ -25,63 +28,33 @@ authRouter.post('/register', async (req, res) => {
   try {
     const { email, password, firstName, lastName } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
     }
-    if (password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
-    }
-
     const normalEmail = email.toLowerCase().trim();
-
-    // Check if user already exists
-    const existing = await queryOne<AuthUser>(
-      `SELECT * FROM auth_users WHERE email = $1`,
-      [normalEmail]
-    );
-    if (existing) {
-      return res.status(409).json({ error: 'An account with this email already exists. Try logging in.' });
-    }
-
-    // Hash password
-    const salt = bcrypt.genSaltSync(10);
-    const passwordHash = bcrypt.hashSync(password, salt);
-
-    // Check if a shopper_profile already exists for this email (from passport)
-    let profile = await queryOne<any>(
-      `SELECT * FROM shopper_profiles WHERE email = $1`,
-      [normalEmail]
-    );
-
-    if (!profile) {
-      // Create a new profile
-      await query(
-        `INSERT INTO shopper_profiles (email, first_name, last_name, fit_preference)
-         VALUES ($1, $2, $3, $4)`,
-        [normalEmail, firstName || '', lastName || '', 'standard']
-      );
-      profile = await queryOne<any>(
-        `SELECT * FROM shopper_profiles WHERE email = $1`,
-        [normalEmail]
-      );
-    }
-
-    // Create auth user linked to profile
-    await query(
-      `INSERT INTO auth_users (email, password_hash, profile_id)
-       VALUES ($1, $2, $3)`,
-      [normalEmail, passwordHash, profile.id]
-    );
-
-    const user = await queryOne<AuthUser>(
-      `SELECT * FROM auth_users WHERE email = $1`,
-      [normalEmail]
-    );
-
+    if (normalEmail.length>254 || !/^\S+@\S+\.\S+$/.test(normalEmail)) return res.status(400).json({error:'Enter a valid email.'});
+    if (password.length < 12 || Buffer.byteLength(password)>72) return res.status(400).json({error:'Use at least 12 characters and at most 72 bytes.'});
+    const passwordHash = await bcrypt.hash(password,12);
+    const invitation=typeof req.body.invitation==='string' && /^[0-9a-f-]{36}$/i.test(req.body.invitation)?req.body.invitation:null;
+    // Never attach an unverified registration to a pre-existing profile.
+    const user=await queryOne<AuthUser & {first_name:string,last_name:string}>(`
+      WITH profile AS (
+        INSERT INTO shopper_profiles(email,first_name,last_name,fit_preference)
+        VALUES ($1,$2,$3,'standard') ON CONFLICT DO NOTHING RETURNING id,first_name,last_name
+      ), account AS (
+        INSERT INTO auth_users(email,password_hash,profile_id)
+        SELECT $1,$4,id FROM profile RETURNING id,email,profile_id
+      ), attributed AS (
+        INSERT INTO club_passports(uid,source)
+        SELECT a.id,p.event FROM account a JOIN club_players p ON p.token::text=$5 RETURNING uid
+      ) SELECT account.*,profile.first_name,profile.last_name FROM account CROSS JOIN profile`,
+      [normalEmail,String(firstName||'').slice(0,90),String(lastName||'').slice(0,90),passwordHash,invitation]);
+    if(!user)return res.status(409).json({error:'This address already has a profile. Sign in or contact the organizer for help.'});
+    const profile={id:user.profile_id,email:user.email,first_name:user.first_name,last_name:user.last_name,height:'',weight:'',build_type:'',chest_measurement:'',fit_preference:'standard'};
     // Generate JWT
     const token = jwt.sign(
       { userId: user!.id, email: normalEmail, profileId: profile.id },
-      JWT_SECRET,
+      secret(),
       { expiresIn: JWT_EXPIRES_IN }
     );
 
@@ -119,7 +92,7 @@ authRouter.post('/register', async (req, res) => {
       })),
     });
   } catch (err: any) {
-    console.error('[auth/register]', err);
+    if(err.code==='23505')return res.status(409).json({error:'Please sign in.'}); console.error('[auth/register]',err.code);
     res.status(500).json({ error: 'Registration failed' });
   }
 });
@@ -132,7 +105,7 @@ authRouter.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
@@ -147,7 +120,7 @@ authRouter.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    const valid = bcrypt.compareSync(password, user.password_hash);
+    const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
@@ -161,7 +134,7 @@ authRouter.post('/login', async (req, res) => {
     // Generate JWT
     const token = jwt.sign(
       { userId: user.id, email: normalEmail, profileId: user.profile_id },
-      JWT_SECRET,
+      secret(),
       { expiresIn: JWT_EXPIRES_IN }
     );
 
@@ -224,7 +197,7 @@ authRouter.get('/me', async (req, res) => {
     const token = authHeader.split(' ')[1];
     let decoded: any;
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = jwt.verify(token, secret());
     } catch {
       return res.status(401).json({ error: 'Invalid or expired token' });
     }

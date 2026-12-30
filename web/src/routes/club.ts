@@ -1,0 +1,239 @@
+import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { rateLimit } from 'express-rate-limit';
+import { db, query, queryOne } from '../db';
+import { member, admin } from '../access';
+import { products, sizes, eastern, Item } from '../clubModel';
+
+const id = z.string().uuid();
+const label = z
+  .string()
+  .trim()
+  .min(1)
+  .max(90)
+  .regex(/^[^\x00-\x1f]+$/);
+const product = label.refine((v) => products.includes(v));
+const size = label.refine((v) => sizes.includes(v));
+const deadline = z
+  .string()
+  .date()
+  .refine((v) => v >= eastern());
+const items = z
+  .array(z.object({ product, size }))
+  .max(products.length)
+  .refine((a) => new Set(a.map((v) => v.product)).size === a.length);
+const roster = z
+  .array(z.object({ player: label, role: label.max(32) }))
+  .min(1)
+  .max(500);
+const create = z.object({ club: label, title: label, product, deadline, roster });
+const eventCols = 'id,title,club,product,deadline::text,locked';
+const playerCols = 'token,event,player,role,num,size,outcome,rev';
+const open = "NOT locked AND deadline >= (now() AT TIME ZONE 'America/New_York')::date";
+const code = () => randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase();
+const revision = z.number().int().nonnegative();
+const event = (key: string) =>
+  queryOne('SELECT ' + eventCols + ' FROM club_events WHERE id=$1', [key]);
+const canonical = (brand: string, line: string) => brand + ' · ' + line;
+
+export const clubRouter = Router();
+clubRouter.use(
+  rateLimit({ windowMs: 60000, limit: 2400, standardHeaders: true, legacyHeaders: false }),
+);
+clubRouter.post('/', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const error = (status: number, message: string) => res.status(status).json({ error: message });
+  if (!req.is('application/json') || req.get('sec-fetch-site') === 'cross-site')
+    return error(403, 'Open this page directly.');
+  try {
+    const b = req.body,
+      op = b.op,
+      user = await member(req);
+    if (op === 'init') {
+      if (!user) return res.json({ auth: false, events: [], wardrobe: [] });
+      const events = await query(
+        'SELECT ' + eventCols + ' FROM club_events WHERE owner=$1 ORDER BY created DESC',
+        [user.id],
+      );
+      const pass = await queryOne('SELECT consent,rev FROM club_passports WHERE uid=$1', [user.id]);
+      const saved = await query(
+        "SELECT brand,product_name,size_label FROM profile_items WHERE profile_id=$1 AND (club_favorite OR $2) AND fit_rating='perfect' ORDER BY club_favorite DESC,id DESC",
+        [user.profile_id, !pass?.rev],
+      );
+      const wardrobe: Item[] = [];
+      for (const row of saved) {
+        const product = canonical(row.brand, row.product_name);
+        if (
+          products.includes(product) &&
+          sizes.includes(row.size_label) &&
+          !wardrobe.some((v) => v.product === product)
+        )
+          wardrobe.push({ product, size: row.size_label });
+      }
+      return res.json({
+        auth: true,
+        admin: admin(user.id),
+        email: user.email,
+        events,
+        wardrobe,
+        consent: !!pass?.consent,
+        rev: pass?.rev || 0,
+      });
+    }
+    if (op === 'event') {
+      const t = await event(id.parse(b.id));
+      return t ? res.json(t) : error(404, 'Check the event link.');
+    }
+    if (op === 'invite') {
+      const player = b.code
+        ? await queryOne('SELECT ' + playerCols + ' FROM club_players WHERE event=$1 AND code=$2', [
+            id.parse(b.id),
+            label.parse(b.code).toUpperCase(),
+          ])
+        : await queryOne('SELECT ' + playerCols + ' FROM club_players WHERE token=$1', [
+            id.parse(b.token),
+          ]);
+      if (!player) return error(404, 'Check your invitation or ask for a new player link.');
+      return res.json({ event: await event(player.event), player });
+    }
+    if (op === 'save' || op === 'feedback') {
+      const token = id.parse(b.token),
+        rev = revision.parse(b.rev);
+      const updating = op === 'save';
+      const choice = updating
+        ? b.size === 'Try-on'
+          ? 'Try-on'
+          : size.parse(b.size)
+        : z.enum(['Just right', 'Too small', 'Too large']).parse(b.outcome);
+      const fields = updating ? 'size=$1, outcome=NULL' : 'outcome=$1';
+      const gate = updating ? open : 'NOT (' + open + ") AND size IS NOT NULL AND size <> 'Try-on'";
+      const player = await queryOne(
+        'UPDATE club_players SET ' +
+          fields +
+          ',rev=rev+1 WHERE token=$2 AND rev=$3 AND EXISTS (SELECT 1 FROM club_events WHERE id=club_players.event AND ' +
+          gate +
+          ' FOR SHARE) RETURNING ' +
+          playerCols,
+        [choice, token, rev],
+      );
+      if (!player)
+        return error(409, 'The order closed or this selection changed. Reload your invitation.');
+      return res.json({ player });
+    }
+    if (op === 'match') {
+      const target = product.parse(b.target),
+        refs = items.parse(b.items);
+      if (refs.length < 1 || refs.length > 3 || refs.some((i) => i.product === target))
+        return error(400, 'Choose 1–3 other styles.');
+      // Count unique, consenting accounts whose favorites match every reference.
+      const result = await query(
+        `WITH favorites AS (
+ SELECT u.id, i.brand || ' · ' || i.product_name AS product, i.size_label AS size
+ FROM club_passports c JOIN auth_users u ON c.uid=u.id JOIN profile_items i ON i.profile_id=u.profile_id
+ WHERE c.consent AND i.club_favorite AND i.fit_rating='perfect' AND u.id<>$1
+ ) SELECT f.size,COUNT(DISTINCT f.id)::int AS n FROM favorites f
+ WHERE f.product=$2 AND NOT EXISTS(
+ SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS r(product text,size text) WHERE NOT EXISTS(
+ SELECT 1 FROM favorites m WHERE m.id=f.id AND m.product=r.product AND m.size=r.size))
+ GROUP BY f.size`,
+        [user?.id || 0, target, JSON.stringify(refs)],
+      );
+      const counts = sizes.map((s) => Number(result.find((x) => x.size === s)?.n || 0));
+      const n = counts.reduce((a, b) => a + b, 0),
+        best = Math.max(...counts);
+      if (n < 10) return res.json({ total: 0, pick: null, best: 0 });
+      return res.json({
+        total: n,
+        pick: best / n >= 0.65 ? sizes[counts.indexOf(best)] : null,
+        best,
+      });
+    }
+    if (!user) return error(401, 'Please sign in again.');
+    if (op === 'passport') {
+      const refs = items.parse(b.items),
+        opt = z.boolean().parse(b.consent);
+      const client = await db.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('INSERT INTO club_passports(uid) VALUES($1) ON CONFLICT DO NOTHING', [
+          user.id,
+        ]);
+        const { rows } = await client.query(
+          'UPDATE club_passports SET rev=rev+1,consent=$1 WHERE uid=$2 AND rev=$3 RETURNING rev',
+          [opt && refs.length > 0, user.id, revision.parse(b.rev)],
+        );
+        if (!rows.length) {
+          await client.query('ROLLBACK');
+          return error(409, 'Your Passport changed. Reload before editing.');
+        }
+        // Preserve all stamps created outside the club flow.
+        await client.query('DELETE FROM profile_items WHERE profile_id=$1 AND club_favorite', [
+          user.profile_id,
+        ]);
+        for (const item of refs) {
+          const [brand, line] = item.product.split(' · ');
+          await client.query(
+            "INSERT INTO profile_items(profile_id,brand,product_name,size_label,fit_rating,club_favorite) VALUES ($1,$2,$3,$4,'perfect',true)",
+            [user.profile_id, brand, line, item.size],
+          );
+        }
+        await client.query('COMMIT');
+        return res.json({ rev: rows[0].rev });
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally {
+        client.release();
+      }
+    }
+    if (op === 'create') {
+      const v = create.parse(b),
+        key = randomUUID();
+      if (new Set(v.roster.map((p) => p.player.toLowerCase())).size !== v.roster.length)
+        return error(400, 'Please distinguish duplicate names with a player number.');
+      const rows = v.roster.map((p, num) => ({ ...p, num, token: randomUUID(), code: code() }));
+      await query(
+        `WITH inserted AS (INSERT INTO club_events(id,owner,club,title,deadline,product) VALUES($1,$2,$3,$4,$5,$6) RETURNING id)
+ INSERT INTO club_players (event,num,player,role,token,code)
+ SELECT e.id,r.num,r.player,r.role,r.token,r.code FROM inserted e CROSS JOIN jsonb_to_recordset($7::jsonb) AS r(num int,player text,role text,token uuid,code text)`,
+        [key, user.id, v.club, v.title, v.deadline, v.product, JSON.stringify(rows)],
+      );
+      return res.json(await event(key));
+    }
+    const key = id.parse(b.id);
+    if (!(await queryOne('SELECT id FROM club_events WHERE id=$1 AND owner=$2', [key, user.id])))
+      return error(403, 'This event belongs to another organizer.');
+    if (op === 'lock')
+      await query('UPDATE club_events SET locked=$1 WHERE id=$2', [
+        z.boolean().parse(b.locked),
+        key,
+      ]);
+    else if (op === 'extend')
+      await query('UPDATE club_events SET deadline=$1 WHERE id=$2', [
+        deadline.parse(b.deadline),
+        key,
+      ]);
+    else if (op === 'reissue')
+      await query('UPDATE club_players SET token=$1,code=$2 WHERE token=$3 AND event=$4', [
+        randomUUID(),
+        code(),
+        id.parse(b.token),
+        key,
+      ]);
+    else if (op !== 'roster') return error(400, 'Invalid operation.');
+    const players = await query(
+      'SELECT ' + playerCols + ',code FROM club_players WHERE event=$1 ORDER BY num',
+      [key],
+    );
+    const stats = await queryOne('SELECT COUNT(*)::int AS n FROM club_passports WHERE source=$1', [
+      key,
+    ]);
+    return res.json({ event: await event(key), players, saves: stats?.n || 0 });
+  } catch (e) {
+    if (e instanceof z.ZodError)
+      return error(400, 'Check the event details, player link and selected sizes.');
+    console.error('Club operation failed', e instanceof Error ? e.name : 'unknown');
+    return error(500, 'Could not complete your request. Please try again.');
+  }
+});

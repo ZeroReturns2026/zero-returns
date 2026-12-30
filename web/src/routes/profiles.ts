@@ -1,31 +1,10 @@
 import { Router } from 'express';
-import jwt from 'jsonwebtoken';
+import { member as authedUser } from '../access';
 import { query, queryOne } from '../db';
 import ExcelJS from 'exceljs';
 import { normalizeBrand, normalizeFit } from '../services/brandNormalizer';
 
 export const profilesRouter = Router();
-
-const JWT_SECRET = process.env.JWT_SECRET || 'zero-returns-dev-secret-change-in-prod';
-
-/**
- * Verify a Bearer token and return the auth_users row, or null if invalid.
- */
-async function authedUser(req: any): Promise<any | null> {
-  const authHeader = req.headers?.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.split(' ')[1];
-  try {
-    const decoded: any = jwt.verify(token, JWT_SECRET);
-    const user = await queryOne<any>(
-      `SELECT * FROM auth_users WHERE id = $1`,
-      [decoded.userId]
-    );
-    return user || null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * GET /profiles — List all profiles (for dashboard)
