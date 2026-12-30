@@ -28,6 +28,64 @@ const register = (c, status = 201) =>
     .send(c)
     .expect(status)
     .then((r) => r.body);
+test('Spelling, tag sizes, missing and conflicting cuts and all 45 club combinations', () => {
+  const {
+    identify,
+    suggestBrands,
+    exactBrand,
+    labelFor,
+    tagSize,
+    sizes,
+    labelKey,
+  } = require('../dist/src/shirt.js');
+  const canonical = { brand: 'Peter Millar', style: 'Summer Comfort', cut: 'Classic', size: '2XL' };
+  for (const b of ['Peter Miller', 'PETER MILAR', '  peter  millar  ', 'P.M.']) {
+    assert.deepEqual(identify({ ...canonical, brand: b, cut: 'classic fit', size: 'XXL' }), {
+      product: products[0],
+      size: '2XL',
+    });
+  }
+  for (const b of ['miller', 'Milar', 'Millar', 'Pete Millir']) {
+    assert.equal(suggestBrands(b)[0], 'Peter Millar');
+    assert.equal(identify({ ...canonical, brand: b }), null);
+  }
+  for (const [b, expected] of [
+    ['H & B', 'Holderness & Bourne'],
+    ['under armor', 'Under Armour'],
+    ['Travis Matthew', 'TravisMathew'],
+    ['F.J.', 'FootJoy'],
+    ['Nike Golf', 'Nike'],
+  ])
+    assert.equal(exactBrand(b), expected);
+  for (const p of products)
+    for (const s of sizes)
+      assert.deepEqual(identify(labelFor({ product: p, size: s })), { product: p, size: s });
+  for (const v of [
+    { cut: '' },
+    { cut: 'Tailored' },
+    { style: 'Crown' },
+    { style: 'Summer Comfort Classic', cut: 'Slim' },
+    { brand: 'Unlisted' },
+    { size: '2X' },
+    { size: 'M Tall' },
+    { size: '40' },
+    { size: 'Lagre' },
+  ])
+    assert.equal(identify({ ...canonical, ...v }), null);
+  assert.equal(
+    identify({ brand: 'Nike', style: 'Dri FIT Micro Pique 20', cut: '', size: 'S' }),
+    null,
+  );
+  assert.equal(tagSize('  MEDIUM '), 'M');
+  assert.equal(tagSize('XL Tall'), 'XL Tall');
+  assert.equal(tagSize('2X'), '2X');
+  assert.equal(
+    identify({ ...canonical, style: 'Crown Sport', size: 'large' }).product,
+    products[6],
+  );
+  assert.equal(labelKey({ ...canonical, brand: 'Peter Miller', size: 'XXL' }), labelKey(canonical));
+  assert.notEqual(labelKey({ ...canonical, cut: 'Tour' }), labelKey(canonical));
+});
 test('Club release rehearsal', async (t) => {
   t.after(() => db.close());
   const migrations = fs
@@ -166,4 +224,170 @@ test('Club release rehearsal', async (t) => {
   await club('passport', { rev: 1, items: [], consent: false }, golfer.token);
   assert.equal((await club('match', query)).pick, null);
   assert.equal((await authorize(http.get('/api/auth/me'), golfer.token)).body.items.length, 1);
+  // Old and new clients can coexist. Unverified labels are isolated even with consent.
+  const unmatched = { brand: 'Milar', style: 'Summer comfort', cut: '', size: 'XXL' };
+  const known = { product: 'Peter Miller · Summer Comfort Classic Fit', size: 'XXL' };
+  await club(
+    'passport',
+    { rev: 2, items: [known], labels: [unmatched], consent: true },
+    golfer.token,
+  );
+  const restored = await club('init', {}, golfer.token);
+  assert.deepEqual(restored.labels, [unmatched]);
+  assert.deepEqual(restored.wardrobe, [{ product: products[0], size: '2XL' }]);
+  assert.deepEqual((await club('init', {}, owner.token)).labels, []);
+  await club(
+    'passport',
+    { rev: 3, items: [known, restored.wardrobe[0]], labels: [], consent: false },
+    golfer.token,
+    400,
+  );
+  await club(
+    'passport',
+    { rev: 3, items: [], labels: [{ ...unmatched, product: products[0] }], consent: false },
+    golfer.token,
+    400,
+  );
+  await club('passport', { rev: 3, items: [], consent: true }, golfer.token);
+  assert.deepEqual((await club('init', {}, golfer.token)).labels, [unmatched]);
+  assert.equal((await club('init', {}, golfer.token)).consent, false);
+  await club('passport', { rev: 4, items: [], labels: [], consent: false }, golfer.token);
+  assert.deepEqual((await club('init', {}, golfer.token)).labels, []);
+
+  await http.get('/club/wardrobe.js').expect(200);
+  await http.get('/club/shirt.css').expect(200);
+  await http
+    .get('/profile')
+    .expect(200)
+    .expect(/shirtFields/);
+  const saveProfile = (items) =>
+    authorize(http.post('/api/profiles'), owner.token)
+      .send({ email: owner.user.email, items })
+      .expect(200)
+      .then((r) => r.body.items);
+  const findProfile = (status) =>
+    authorize(http.post('/api/passport/find-size'), owner.token)
+      .send({ email: owner.user.email, targetBrand: 'Peter Millar' })
+      .expect(status);
+  const unresolved = {
+    brand: 'Peter Miller',
+    productName: 'Classic',
+    sizeLabel: 'Medium',
+    fitRating: 'perfect',
+  };
+  const custom = await saveProfile([unresolved]);
+  assert.equal(custom[0].pending, true);
+  assert.equal(custom[0].productName, 'Classic');
+  assert.equal((await db.query('SELECT * FROM survey_items')).rows.length, 0);
+  for (const line of ['Crown Sport Classic', 'Summer Comfort Classic']) {
+    await db.query(
+      "INSERT INTO external_reference_items(brand,product_name,item_type,size_label,chest_inches,shoulder_inches,length_inches) VALUES ('Peter Millar',$1,'polo','M',42,18,29)",
+      [line],
+    );
+  }
+  await findProfile(400);
+  const confirmed = {
+    brand: 'Peter Milar',
+    productName: 'Summer Comfort Classic Fit',
+    sizeLabel: 'Medium',
+    fitRating: 'perfect',
+  };
+  const saved = await saveProfile([
+    confirmed,
+    { ...confirmed, brand: 'Peter Millar', sizeLabel: 'M' },
+  ]);
+  assert.equal(saved.length, 2);
+  assert.equal(saved.filter((i) => !i.pending)[0].brand, 'Peter Millar');
+  assert.equal((await db.query('SELECT * FROM survey_items')).rows.length, 1);
+  const result = (await findProfile(200)).body;
+  assert.equal(
+    result.options.find((o) => o.product === 'Summer Comfort Classic').source,
+    'wardrobe',
+  );
+  assert.notEqual(
+    result.options.find((o) => o.product === 'Crown Sport Classic').source,
+    'wardrobe',
+  );
+  const excellent = { overall: 'perfect', again: 'Yes', waist: 'right', shoulders: 'right' };
+  const wearable = { overall: 'slightly_loose', again: 'No', waist: 'more' };
+  const refWithRating = { ...items[0], review: excellent };
+  const targetWithRating = { ...items[1], review: wearable };
+  const preferences = { shape: 'Trim', area: 'waist' };
+  const updated = await club(
+    'passport',
+    {
+      rev: 5,
+      items: [refWithRating, targetWithRating],
+      preferences,
+      consent: true,
+      detailOptIn: true,
+    },
+    golfer.token,
+  );
+  const account = await club('init', {}, golfer.token);
+  assert.deepEqual(account.preferences, preferences);
+  assert.deepEqual(
+    account.wardrobe.find((i) => i.product === items[1].product),
+    targetWithRating,
+  );
+  assert.equal(account.detailOptIn, true);
+  assert.equal((await club('match', query)).pick, null);
+  await club('shareCreate', { card: { items: [items[1]] } }, golfer.token, 409);
+  const safe = await club('shareCreate', { card: { items: [refWithRating] } }, golfer.token);
+  assert.deepEqual(safe.share.card.items, [items[0]]);
+  await club('shareRevoke', { token: safe.share.token }, golfer.token);
+  await club(
+    'passport',
+    {
+      rev: updated.rev,
+      items: [{ ...items[0], review: { again: 'maybe' } }],
+      preferences,
+      consent: true,
+    },
+    golfer.token,
+    400,
+  );
+  await db.query(
+    "UPDATE shopper_profiles SET polo_preferences=$1::jsonb WHERE email LIKE 'fixture%'",
+    [JSON.stringify(preferences)],
+  );
+  await db.query(
+    "UPDATE club_passports SET detail_opt_in=true WHERE uid IN (SELECT id FROM auth_users WHERE email LIKE 'fixture%')",
+  );
+  await db.query(
+    "UPDATE profile_items SET wear_review=$1::jsonb WHERE profile_id IN (SELECT id FROM shopper_profiles WHERE email LIKE 'fixture%')",
+    [JSON.stringify(excellent)],
+  );
+  assert.equal((await club('match', { ...query, preferences })).total, 0);
+  await club(
+    'passport',
+    {
+      rev: updated.rev,
+      items: [refWithRating, { ...items[1], review: excellent }],
+      preferences,
+      consent: true,
+      detailOptIn: true,
+    },
+    golfer.token,
+  );
+  const similar = await club('match', { ...query, preferences });
+  assert.equal(similar.total, 10);
+  assert.equal(similar.repeat, true);
+  assert.equal(similar.pick, 'L');
+  assert.equal((await club('match', { ...query, preferences: { shape: 'Relaxed' } })).pick, null);
+  assert.equal((await club('match', { ...query, preferences: { area: 'length' } })).pick, null);
+  assert.equal((await club('match', { ...query, preferences }, golfer.token)).pick, null);
+  const after = await authorize(http.post('/api/profiles'), owner.token)
+    .send({
+      email: owner.user.email,
+      fitPreference: 'relaxed',
+      fitArea: 'waist',
+      items: [{ ...confirmed, review: wearable }],
+    })
+    .expect(200);
+  assert.deepEqual(after.body.items.find((i) => !i.pending).review, wearable);
+  assert.equal(after.body.profile.fitArea, 'waist');
+  assert.equal((await db.query('SELECT * FROM survey_items')).rows.length, 0);
+  await findProfile(400);
+  assert.equal((await club('init', {}, owner.token)).preferences.shape, 'Relaxed');
 });

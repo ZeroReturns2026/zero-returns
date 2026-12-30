@@ -1,3 +1,16 @@
+import { PreferenceCard, PreferenceFields, SavedPolo, AfterWear, ComparePanel } from './FitUI';
+import {
+  favorite,
+  orderFavorites,
+  remember,
+  matchText,
+  describe,
+  fitTip,
+  type Match,
+  type Preferences,
+} from '../src/fit';
+import { Favorite, PassportEditor } from './ShirtFields';
+import type { Label } from '../src/shirt';
 import { SharePanel, GuestView, Guide } from './Sharing';
 import { useState, useEffect, type ReactNode } from 'react';
 import {
@@ -32,7 +45,6 @@ import {
   type Player,
   type Item,
 } from '../src/clubModel';
-type Match = { total: number; best: number; pick: string | null };
 const blank: Tour = {
   id: '',
   title: 'Club apparel',
@@ -104,44 +116,6 @@ function Size({ value, set }: { value: string; set: (s: string) => void }) {
     </div>
   );
 }
-function Favorite({
-  item,
-  change,
-  omit = [],
-}: {
-  item: Item;
-  change: (i: Item) => void;
-  omit?: string[];
-}) {
-  const available = products.filter((p) => !omit.includes(p)),
-    brand = item.product.split(' · ')[0];
-  const lines = available.filter((p) => p.startsWith(brand + ' · ')).map((p) => p.split(' · ')[1]);
-  return (
-    <div className="entry">
-      <div className="fields">
-        {select(
-          'Brand',
-          [...new Set(available.map((p) => p.split(' · ')[0]))],
-          brand,
-          (b) => {
-            const found = available.filter((p) => p.startsWith(b + ' · '));
-            change({ product: found.length === 1 ? found[0] : b + ' · ', size: '' });
-          },
-          'Select brand',
-        )}
-        {select(
-          'Polo style',
-          lines,
-          item.product.split(' · ')[1] || '',
-          (s) => change({ ...item, product: brand + ' · ' + s }),
-          'Select style',
-        )}
-      </div>
-      <div className="label">Size on the tag</div>
-      <Size value={item.size} set={(size) => change({ ...item, size })} />
-    </div>
-  );
-}
 function download(name: string, rows: (number | string)[][]) {
   const csv = rows
     .map((row) =>
@@ -164,10 +138,6 @@ function download(name: string, rows: (number | string)[][]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
 const ready = (item: Item) => products.includes(item.product) && sizes.includes(item.size);
-const merge = (list: Item[], add: Item[]) => [
-  ...list.filter((x) => !add.some((y) => y.product === x.product)),
-  ...add,
-];
 function Mark() {
   return (
     <svg width="39" height="42" viewBox="0 0 42 46" fill="none" aria-hidden="true">
@@ -199,7 +169,7 @@ export default function Page() {
     [tally, H] = useState<Match | null>(null),
     [closet, W] = useState<Item[]>([]),
     [consent, G] = useState(false),
-    [addition, D] = useState(newItem()),
+    [labels, setLabels] = useState<Label[]>([]),
     [origin, O] = useState(''),
     [invited, I] = useState(false),
     [filter, U] = useState('All players'),
@@ -214,14 +184,30 @@ export default function Page() {
   const [email, Email] = useState(''),
     [revision, Rev] = useState(0),
     [administrator, Admin] = useState(false);
-  const [target, Target] = useState(''),
-    [comparison, Compare] = useState<Match | null>(null);
+
+  const [prefs, setPrefs] = useState<Preferences>({}),
+    [goal, setGoal] = useState<Preferences>({}),
+    [detailOptIn, setDetail] = useState(false);
+  const favorites = orderFavorites(closet, prefs);
+  const loadFit = (v: { preferences?: Preferences; detailOptIn?: boolean } | undefined) => {
+    setPrefs(v?.preferences ?? {});
+    setGoal(v?.preferences ?? {});
+    setDetail(!!v?.detailOptIn);
+  };
+  async function changeWardrobe(next: Item[]) {
+    let saved = false;
+    await act(async () => {
+      await passport(next);
+      saved = true;
+    });
+    return saved;
+  }
   const locked = closed(event),
     match = tally || { total: 0, best: 0, pick: null },
     done = roster.filter((p) => sizes.includes(p.size || '')),
     pending = roster.filter((p) => !p.size),
     fittings = roster.filter((p) => p.size === 'Try-on');
-  const stamp = refs.filter(ready);
+  const stamp = refs.filter(ready).map(({ product, size }) => ({ product, size }));
   const current = closet.find((i) => i.product === event.product);
   const url = (p?: Player) => origin + (p ? '#player=' + p.token : '#event=' + event.id);
   const flash = (m: string) => {
@@ -267,7 +253,9 @@ export default function Page() {
     Es(info.events);
     Email(info.email || '');
     Admin(!!info.admin);
+    loadFit(info);
     W(info.wardrobe);
+    setLabels(info.labels ?? []);
     G(!!info.consent);
     Rev(info.rev || 0);
     return info;
@@ -329,17 +317,37 @@ export default function Page() {
     P((await api('feedback', { token: player.token, rev: player.rev, outcome })).player);
     flash('Fit feedback saved.');
   }
-  async function passport(items: Item[], opt = consent) {
-    const result = await api('passport', { items, consent: opt, rev: revision });
+  async function passport(
+    items: Item[],
+    opt = consent,
+    notes = labels,
+    preferences = prefs,
+    details = detailOptIn,
+  ) {
+    const result = await api('passport', {
+      items,
+      labels: notes,
+      preferences,
+      detailOptIn: details,
+      consent: opt,
+      rev: revision,
+    });
     Rev(result.rev);
     W(items);
-    G(opt && !!items.length);
-    D(newItem());
-    Compare(null);
+    G(opt && items.some(favorite));
+    setLabels(notes);
+    loadFit({ preferences, detailOptIn: opt && details && items.some(favorite) });
+    H(null);
     flash('Fit Passport updated.');
   }
   async function find() {
-    const result = await api('match', { target: event.product, items: refs });
+    if (current) {
+      H(null);
+      C(favorite(current) ? current.size : '');
+      M('choose');
+      return;
+    }
+    const result = await api('match', { target: event.product, items: stamp, preferences: goal });
     H(result);
     C(result.pick || '');
     M('choose');
@@ -394,7 +402,11 @@ export default function Page() {
         !p.size ? 'Awaiting reply' : p.size === 'Try-on' ? 'Try-on requested' : 'Confirmed',
       ]),
     ]);
-  const validated = refs.every(ready) && new Set(refs.map((r) => r.product)).size === refs.length;
+  const conflict = stamp.some((x) =>
+    closet.some((y) => x.product === y.product && x.size === y.size && !favorite(y)),
+  );
+  const validated =
+    !conflict && refs.every(ready) && new Set(refs.map((r) => r.product)).size === refs.length;
 
   async function sign(form: HTMLFormElement) {
     const data = Object.fromEntries(new FormData(form));
@@ -527,10 +539,10 @@ export default function Page() {
       {mode === 'find' && (
         <>
           <h2>Which polo fits you best?</h2>
-          <p>Start with a polo you already own and love.</p>
-          {!!closet.length && (
+          <p>Start with a polo you’ve worn and would choose again.</p>
+          {!!favorites.length && (
             <div className="saved">
-              {closet.map((x) => (
+              {favorites.map((x) => (
                 <button
                   key={x.product}
                   className="link"
@@ -547,7 +559,14 @@ export default function Page() {
               ))}
             </div>
           )}
+          <PreferenceFields prefs={goal} change={setGoal} />
           {favoritePrompt}
+          {conflict && (
+            <p role="status">
+              Your Passport doesn’t list this size as a favorite. Check its rating or choose a
+              different polo.
+            </p>
+          )}
           <button className="btn full" disabled={!validated || busy} onClick={() => act(find)}>
             Find my size
           </button>
@@ -569,16 +588,7 @@ export default function Page() {
             <>
               <div className="eyebrow">Fit comparison</div>
               <h2>{match.pick ? 'Suggested size · ' + match.pick : 'No clear match yet'}</h2>
-              <p>
-                {match.pick
-                  ? match.best +
-                    ' of ' +
-                    match.total +
-                    ' golfers with the same favorites preferred ' +
-                    match.pick +
-                    '.'
-                  : 'We don’t have enough agreement yet. Choose a size or request a try-on.'}
-              </p>
+              <p>{matchText(match, goal)}</p>
               <button className="link add" onClick={() => M('find')}>
                 Edit favorite polos
               </button>
@@ -587,7 +597,12 @@ export default function Page() {
             <>
               <h2>Choose your polo size</h2>
               <p>{event.product}</p>
-              {current && <p>Your Passport lists {current.size} for this style.</p>}
+              {current && (
+                <div className="zr-advice">
+                  Your Passport · {current.size} · {describe(current.review)}
+                  {current.review && !favorite(current) && <div>{fitTip(current.review)}</div>}
+                </div>
+              )}
             </>
           )}
           <div className="label">Your selection</div>
@@ -637,20 +652,32 @@ export default function Page() {
           )}
           {locked && sizes.includes(player.size || '') && (
             <>
-              <h3>How did your polo fit?</h3>
-              <p>Answer after trying it on.</p>
-              <div className="actions">
-                {['Too small', 'Just right', 'Too large'].map((v) => (
-                  <button
-                    className="outline"
-                    key={v}
-                    aria-pressed={v === player.outcome}
-                    onClick={() => act(() => feedback(v))}
-                  >
-                    {v}
-                  </button>
-                ))}
-              </div>
+              <details className="zr-detail" open={!auth}>
+                <summary>Send a fit check to the organizer</summary>
+                <p>How did the event polo fit after you wore it?</p>
+                <div className="actions">
+                  {['Too small', 'Just right', 'Too large'].map((v) => (
+                    <button
+                      className="outline"
+                      key={v}
+                      aria-pressed={v === player.outcome}
+                      onClick={() => act(() => feedback(v))}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </details>
+              {auth && (
+                <AfterWear
+                  key={player.token + '-' + player.size}
+                  item={{ product: event.product, size: player.size! }}
+                  items={closet}
+                  outcome={player.outcome}
+                  busy={busy}
+                  save={changeWardrobe}
+                />
+              )}
             </>
           )}
           <div className="divide">
@@ -663,19 +690,12 @@ export default function Page() {
               login
             ) : (
               <>
-                {(stamp.length > 0 || player.outcome === 'Just right') && (
+                {stamp.length > 0 && !conflict && (
                   <button
                     className="btn full"
                     onClick={() =>
                       act(async () => {
-                        await passport(
-                          merge(closet, [
-                            ...stamp,
-                            ...(player.outcome === 'Just right'
-                              ? [{ product: event.product, size: player.size! }]
-                              : []),
-                          ]),
-                        );
+                        await passport(remember(closet, stamp), consent, labels, goal);
                         navigate('pass');
                       })
                     }
@@ -987,7 +1007,6 @@ export default function Page() {
     </>
   );
 
-  const myItems = closet.filter((i) => i.product !== target).slice(0, 3);
   const pass = (
     <div className="grid">
       <section className="card main">
@@ -1005,35 +1024,40 @@ export default function Page() {
           </>
         ) : (
           <>
-            <h2>My favorite polos</h2>
-            <p>Save only sizes you’ve worn and would choose again.</p>
+            <PreferenceCard
+              key={JSON.stringify(prefs)}
+              prefs={prefs}
+              busy={busy}
+              save={(next) => act(() => passport(closet, consent, labels, next))}
+            />
+            <h2>My polos</h2>
+            <p>
+              Keep what you wear, even when the fit isn’t perfect. Only favorites count toward
+              comparisons.
+            </p>
             {closet.map((x) => (
-              <div className="row divide" key={x.product}>
-                <b>
-                  {x.product} · {x.size}
-                </b>
-                <button
-                  aria-label={'Remove ' + x.product}
-                  className="link"
-                  onClick={() => act(() => passport(closet.filter((y) => y.product !== x.product)))}
-                >
-                  <Trash2 />
-                </button>
-              </div>
+              <SavedPolo
+                key={x.product + '|' + x.size}
+                item={x}
+                items={closet}
+                busy={busy}
+                save={changeWardrobe}
+              />
             ))}
-
-            <div className="divide">
-              <h3>Add a favorite</h3>
-              <Favorite item={addition} change={D} />
-              <button
-                className="btn full"
-                disabled={busy || !ready(addition)}
-                onClick={() => act(() => passport(merge(closet, [addition])))}
-              >
-                {closet.some((i) => i.product === addition.product) ? 'Update size' : 'Save polo'}
-              </button>
-            </div>
-            {!!closet.length && (
+            <PassportEditor
+              items={closet}
+              labels={labels}
+              busy={busy}
+              save={async (next, notes) => {
+                let saved = false;
+                await act(async () => {
+                  await passport(next, consent, notes);
+                  saved = true;
+                });
+                return saved;
+              }}
+            />
+            {!!favorites.length && (
               <label className="check divide">
                 <input
                   type="checkbox"
@@ -1047,7 +1071,25 @@ export default function Page() {
                 Include my favorites in group comparisons. I can turn this off anytime.
               </label>
             )}
-            <SharePanel items={closet} api={api} />
+            {consent && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={detailOptIn}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    act(() => passport(closet, true, labels, prefs, enabled));
+                  }}
+                />
+                Use my fit preferences and ratings in anonymous comparisons too. My individual notes
+                stay private.
+              </label>
+            )}
+            <SharePanel
+              items={favorites.map(({ product, size }) => ({ product, size }))}
+              api={api}
+            />
             <p className="divide">Signed in as {email}</p>
             <div className="actions">
               <a className="link" href="/profile">
@@ -1060,48 +1102,12 @@ export default function Page() {
       </section>
       <aside className="card main">
         <BookOpen className="big" />
-        <h2>Find my size</h2>
-        <p>
-          {closet.length
-            ? 'Compare another polo using up to three saved favorites.'
-            : 'Save a favorite first to compare sizes across brands.'}
-        </p>
-        {!!closet.length && (
-          <>
-            {select('Shopping for', products, target, (v) => {
-              Target(v);
-              Compare(null);
-            })}
-            {closet.some((i) => i.product === target) ? (
-              <p>You saved size {closet.find((i) => i.product === target)?.size}.</p>
-            ) : (
-              <>
-                <button
-                  className="btn full"
-                  disabled={!target || busy}
-                  onClick={() =>
-                    act(async () => Compare(await api('match', { target, items: myItems })))
-                  }
-                >
-                  Compare fit
-                </button>
-                {comparison && (
-                  <div className="notice">
-                    {comparison.pick
-                      ? 'Size ' +
-                        comparison.pick +
-                        ' was preferred by ' +
-                        comparison.best +
-                        ' of ' +
-                        comparison.total +
-                        ' matching shoppers.'
-                      : 'We need more matching favorites to suggest a size.'}
-                  </div>
-                )}
-              </>
-            )}
-          </>
-        )}
+        <ComparePanel
+          key={JSON.stringify([prefs, closet])}
+          items={closet}
+          prefs={prefs}
+          compare={(target, items) => api('match', { target, items, preferences: prefs })}
+        />
         {invited && (
           <button className="link add" onClick={() => navigate('fit')}>
             Return to fitting

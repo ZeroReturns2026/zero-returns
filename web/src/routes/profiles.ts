@@ -1,8 +1,11 @@
+import {favorite,describe,type Review} from '../fit'
+import {reviewSchema,preferenceSchema} from '../fitValidation'
 import { Router } from 'express';
 import { member as authedUser } from '../access';
 import { query, queryOne } from '../db';
 import ExcelJS from 'exceljs';
-import { normalizeBrand, normalizeFit } from '../services/brandNormalizer';
+import { z } from 'zod';
+import { exactBrand, identify, tagSize, type Label } from '../shirt';
 
 export const profilesRouter = Router();
 
@@ -235,14 +238,36 @@ interface ProfileBody {
   weight?: string;
   buildType?: string;
   chestMeasurement?: string;
-  fitPreference?: string;
+  fitPreference?: string;fitArea?:string;
   items?: Array<{
     brand: string;
+    label?: Label;
     productName: string;
     sizeLabel: string;
-    fitRating?: string;
+    fitRating?: string;review?:Review;
     isPrimary?: boolean;
   }>;
+}
+
+const field=z.string().trim().max(160).regex(/^[^\x00-\x1f]*$/);
+const shirt=z.object({brand:field.min(1), style:field, cut:field.max(48), size:field.min(1).max(24)});
+
+// Check against the exact club line or a matching size in the wardrobe catalog.
+// Free text is retained for the owner, but excluded from collaborative signals.
+async function resolveStamp(item:NonNullable<ProfileBody['items']>[number]) {
+  const input=shirt.parse(item.label ?? {brand:item.brand,style:item.productName??'',cut:'',size:item.sizeLabel});
+  const club=identify(input);
+  if (club) {
+    const [brand,productName]=club.product.split(' · ');
+    return {...item,brand,productName,sizeLabel:club.size,pending:false};
+  }
+  const brand=exactBrand(input.brand);
+  if(input.style && !input.cut) {
+    const rows=await query('SELECT DISTINCT brand,product_name,size_label FROM external_reference_items WHERE LOWER(brand)=LOWER($1) AND LOWER(product_name)=LOWER($2)',[brand,input.style]);
+    const ref=rows.find(r=>tagSize(r.size_label)===tagSize(input.size));
+    if(ref) return {...item,brand:ref.brand,productName:ref.product_name,sizeLabel:ref.size_label,pending:false};
+  }
+  return {...item,brand:input.brand,productName:[input.style,input.cut].filter(Boolean).join(' · ')||'Style unknown',sizeLabel:input.size,pending:true};
 }
 
 /**
@@ -256,6 +281,25 @@ profilesRouter.post('/', async (req, res) => {
     }
 
     const email = body.email.toLowerCase().trim();
+
+    if(body.fitPreference!==undefined)z.enum(['trim','standard','relaxed','']).parse(body.fitPreference)
+    const newPrefs=body.fitPreference===undefined&&body.fitArea===undefined?undefined:preferenceSchema.parse({
+       shape:body.fitPreference==='trim'?'Trim':body.fitPreference==='standard'?'Classic':body.fitPreference==='relaxed'?'Relaxed':undefined,
+       area:body.fitArea||undefined
+    })
+    const resolved=[];
+    if (body.items && !Array.isArray(body.items)) return res.status(400).json({error:'Check your wardrobe entries.'});
+    for (const item of body.items??[]) {
+      const review=reviewSchema.optional().parse(item.review)
+      const stamp=await resolveStamp(item)
+      if(review!==undefined){
+        stamp.fitRating=favorite({review})?'perfect':review.overall==='perfect'?'':review.overall||''
+        stamp.review=review
+      }
+      resolved.push(stamp)
+    }
+    // Never mirror the new private review form into the historical survey table.
+    const confirmed=resolved.filter(item=>!item.pending && item.review===undefined);
 
     // Check if profile exists
     let profile = await queryOne<any>(
@@ -305,40 +349,40 @@ profilesRouter.post('/', async (req, res) => {
     }
 
     // ─── Items: ADDITIVE upsert ────────────────────────────────────────
+    if(newPrefs)await query('UPDATE shopper_profiles SET polo_preferences=$1::jsonb WHERE id=$2',[JSON.stringify(newPrefs),profile.id]);
     // Preserve all stamps the user has ever added. For each incoming stamp:
     //   - if a matching (brand, product_name, size_label) row already exists
     //     for this profile, update its fit_rating (allow refinement)
     //   - otherwise insert a new row
     // Existing stamps that aren't in the request are LEFT IN PLACE — the
     // /api/profile-items/:id DELETE endpoint is the only path that removes data.
-    if (body.items && body.items.length > 0) {
-      for (const item of body.items) {
+    if (resolved.length > 0) {
+      for (const item of resolved) {
         if (item.brand && item.productName && item.sizeLabel) {
-          const normalBrand = normalizeBrand(item.brand);
-          const normalProduct = normalizeFit(normalBrand, item.productName);
-          const sizeLabel = item.sizeLabel.trim().toUpperCase();
+          const {brand:normalBrand,productName:normalProduct,sizeLabel}=item;
 
           const existing = await queryOne<any>(
             `SELECT id FROM profile_items
              WHERE profile_id = $1
                AND LOWER(brand) = LOWER($2)
                AND LOWER(product_name) = LOWER($3)
-               AND LOWER(size_label) = LOWER($4)`,
-            [profile.id, normalBrand, normalProduct, sizeLabel]
+               AND LOWER(size_label) = LOWER($4) AND pending_label = $5`,
+            [profile.id, normalBrand, normalProduct, sizeLabel, item.pending]
           );
 
           if (existing) {
             // Same garment — refine the fit_rating if a new one was supplied
-            if (item.fitRating) {
+            if (item.fitRating || item.review) {
               await query(
-                `UPDATE profile_items SET fit_rating = $1 WHERE id = $2`,
-                [item.fitRating, existing.id]
+                `UPDATE profile_items SET fit_rating=$1,wear_review=COALESCE($3::jsonb,wear_review)
+                 WHERE profile_id=$2 AND LOWER(brand)=LOWER($4) AND LOWER(product_name)=LOWER($5) AND LOWER(size_label)=LOWER($6) AND pending_label=$7`,
+                [item.fitRating||'', profile.id,item.review?JSON.stringify(item.review):null,normalBrand,normalProduct,sizeLabel,item.pending]
               );
             }
           } else {
             await query(
-              `INSERT INTO profile_items (profile_id, brand, product_name, size_label, fit_rating, is_primary)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
+              `INSERT INTO profile_items (profile_id, brand, product_name, size_label, fit_rating, is_primary, pending_label,wear_review)
+               VALUES ($1, $2, $3, $4, $5, $6, $7,$8::jsonb)`,
               [
                 profile.id,
                 normalBrand,
@@ -346,6 +390,7 @@ profilesRouter.post('/', async (req, res) => {
                 sizeLabel,
                 item.fitRating || '',
                 item.isPrimary ? 1 : 0,
+                item.pending,item.review?JSON.stringify(item.review):null,
               ]
             );
           }
@@ -353,6 +398,14 @@ profilesRouter.post('/', async (req, res) => {
       }
     }
 
+    if (newPrefs)profile=await queryOne('SELECT * FROM shopper_profiles WHERE id=$1',[profile.id]);
+    // Retire any prior survey vote for a shirt the owner has re-rated privately.
+    const changed=resolved.filter(i=>!i.pending && i.review!==undefined);
+    if(changed.length)await query(
+      `DELETE FROM survey_items si USING survey_respondents sr, jsonb_to_recordset($2::jsonb) AS r(brand text,line text,tag text)
+       WHERE sr.email=$1 AND si.respondent_id=sr.id AND LOWER(si.brand)=LOWER(r.brand)
+       AND LOWER(si.product_name)=LOWER(r.line) AND LOWER(si.size_label)=LOWER(r.tag)`,
+      [email,JSON.stringify(changed.map(i=>({brand:i.brand,line:i.productName,tag:i.sizeLabel})))])
     // Return the full profile with items
     const items = await query<any>(
       `SELECT * FROM profile_items WHERE profile_id = $1 ORDER BY is_primary DESC, id ASC`,
@@ -360,7 +413,7 @@ profilesRouter.post('/', async (req, res) => {
     );
 
     // ─── Mirror to survey tables (the engine reads these) ──────────────
-    // Always upsert — every passport save flows into the engine's data,
+    // Only confirmed stamps flow into the engine,
     // including refinements to existing stamps. Items are deduped on
     // (respondent_id, brand, product_name, size_label) so the engine never
     // sees duplicate votes from a single shopper.
@@ -391,7 +444,7 @@ profilesRouter.post('/', async (req, res) => {
             respondent.id,
           ]
         );
-      } else if (body.items && body.items.length > 0) {
+      } else if (confirmed.length > 0) {
         await query(
           `INSERT INTO survey_respondents (email, first_name, last_name, height, weight, build_type, chest_measurement, fit_preference)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -412,7 +465,7 @@ profilesRouter.post('/', async (req, res) => {
         );
       }
 
-      if (respondent && body.items) {
+      if (respondent && confirmed.length) {
         // Determine the next slot number for new items
         const maxSlotRow = await queryOne<any>(
           `SELECT COALESCE(MAX(slot), 0) AS max_slot FROM survey_items WHERE respondent_id = $1`,
@@ -420,11 +473,9 @@ profilesRouter.post('/', async (req, res) => {
         );
         let nextSlot = (maxSlotRow?.max_slot ?? 0) + 1;
 
-        for (const item of body.items) {
+        for (const item of confirmed) {
           if (item.brand && item.sizeLabel) {
-            const nb = normalizeBrand(item.brand);
-            const np = normalizeFit(nb, item.productName?.trim() || '');
-            const sizeLabel = item.sizeLabel.trim().toUpperCase();
+            const {brand:nb,productName:np,sizeLabel} = item;
 
             const existingSurvey = await queryOne<any>(
               `SELECT id FROM survey_items
@@ -467,10 +518,12 @@ profilesRouter.post('/', async (req, res) => {
         weight: profile.weight,
         buildType: profile.build_type,
         chestMeasurement: profile.chest_measurement,
-        fitPreference: profile.fit_preference,
+        fitPreference: profile.fit_preference,fitArea:profile.polo_preferences?.area,
+        poloFit:profile.polo_preferences?.shape ? profile.fit_preference : (profile.fit_preference==='standard'?'':profile.fit_preference),
       },
       items: items.map((it: any) => ({
         id: it.id,
+        pending: !!it.pending_label,review:it.wear_review??undefined,summary:it.wear_review?describe(it.wear_review):undefined,
         brand: it.brand,
         productName: it.product_name,
         sizeLabel: it.size_label,
@@ -479,6 +532,7 @@ profilesRouter.post('/', async (req, res) => {
       })),
     });
   } catch (err: any) {
+    if (err instanceof z.ZodError) return res.status(400).json({error:'Check the brand and tag size.'});
     console.error('[profiles]', err);
     res.status(500).json({ error: 'Failed to save profile' });
   }
@@ -529,6 +583,7 @@ profilesRouter.delete('/items/:id', async (req, res) => {
     // Delete from profile_items
     await query(`DELETE FROM profile_items WHERE id = $1`, [itemId]);
 
+    if (item.pending_label) return res.json({ok:true});
     // Mirror the delete to survey_items so the engine forgets it too
     try {
       const profile = await queryOne<any>(
@@ -593,10 +648,12 @@ profilesRouter.get('/:email', async (req, res) => {
         weight: profile.weight,
         buildType: profile.build_type,
         chestMeasurement: profile.chest_measurement,
-        fitPreference: profile.fit_preference,
+        fitPreference: profile.fit_preference,fitArea:profile.polo_preferences?.area,
+        poloFit:profile.polo_preferences?.shape ? profile.fit_preference : (profile.fit_preference==='standard'?'':profile.fit_preference),
       },
       items: items.map((it: any) => ({
         id: it.id,
+        pending: !!it.pending_label,review:it.wear_review??undefined,summary:it.wear_review?describe(it.wear_review):undefined,
         brand: it.brand,
         productName: it.product_name,
         sizeLabel: it.size_label,

@@ -1,3 +1,4 @@
+import {describe} from '../fit';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -50,7 +51,7 @@ authRouter.post('/register', async (req, res) => {
       ) SELECT account.*,profile.first_name,profile.last_name FROM account CROSS JOIN profile`,
       [normalEmail,String(firstName||'').slice(0,90),String(lastName||'').slice(0,90),passwordHash,invitation]);
     if(!user)return res.status(409).json({error:'This address already has a profile. Sign in or contact the organizer for help.'});
-    const profile={id:user.profile_id,email:user.email,first_name:user.first_name,last_name:user.last_name,height:'',weight:'',build_type:'',chest_measurement:'',fit_preference:'standard'};
+    const profile={id:user.profile_id,email:user.email,first_name:user.first_name,last_name:user.last_name,height:'',weight:'',build_type:'',chest_measurement:'',fit_preference:'standard',polo_preferences:{area:'',shape:''}};
     // Generate JWT
     const token = jwt.sign(
       { userId: user!.id, email: normalEmail, profileId: profile.id },
@@ -80,10 +81,12 @@ authRouter.post('/register', async (req, res) => {
         weight: profile.weight,
         buildType: profile.build_type,
         chestMeasurement: profile.chest_measurement,
-        fitPreference: profile.fit_preference,
+        fitPreference: profile.fit_preference,fitArea:profile.polo_preferences?.area,
+        poloFit:profile.polo_preferences?.shape ? profile.fit_preference : (profile.fit_preference==='standard'?'':profile.fit_preference),
       },
       items: items.map((it: any) => ({
         id: it.id,
+        pending: !!it.pending_label,review:it.wear_review??undefined,summary:it.wear_review?describe(it.wear_review):undefined,
         brand: it.brand,
         productName: it.product_name,
         sizeLabel: it.size_label,
@@ -165,10 +168,12 @@ authRouter.post('/login', async (req, res) => {
         weight: profile.weight,
         buildType: profile.build_type,
         chestMeasurement: profile.chest_measurement,
-        fitPreference: profile.fit_preference,
+        fitPreference: profile.fit_preference,fitArea:profile.polo_preferences?.area,
+        poloFit:profile.polo_preferences?.shape ? profile.fit_preference : (profile.fit_preference==='standard'?'':profile.fit_preference),
       } : null,
       items: items.map((it: any) => ({
         id: it.id,
+        pending: !!it.pending_label,review:it.wear_review??undefined,summary:it.wear_review?describe(it.wear_review):undefined,
         brand: it.brand,
         productName: it.product_name,
         sizeLabel: it.size_label,
@@ -235,10 +240,12 @@ authRouter.get('/me', async (req, res) => {
         weight: profile.weight,
         buildType: profile.build_type,
         chestMeasurement: profile.chest_measurement,
-        fitPreference: profile.fit_preference,
+        fitPreference: profile.fit_preference,fitArea:profile.polo_preferences?.area,
+        poloFit:profile.polo_preferences?.shape ? profile.fit_preference : (profile.fit_preference==='standard'?'':profile.fit_preference),
       } : null,
       items: items.map((it: any) => ({
         id: it.id,
+        pending: !!it.pending_label,review:it.wear_review??undefined,summary:it.wear_review?describe(it.wear_review):undefined,
         brand: it.brand,
         productName: it.product_name,
         sizeLabel: it.size_label,

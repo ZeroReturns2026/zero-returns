@@ -1,3 +1,5 @@
+import { favorite, summarize } from '../fit';
+import { preferenceSchema, reviewSchema } from '../fitValidation';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -5,6 +7,7 @@ import { rateLimit } from 'express-rate-limit';
 import { db, query, queryOne } from '../db';
 import { member, admin } from '../access';
 import { products, sizes, eastern, Item } from '../clubModel';
+import { normalizeProduct, tagSize } from '../shirt';
 
 const id = z.string().uuid();
 const label = z
@@ -13,14 +16,36 @@ const label = z
   .min(1)
   .max(90)
   .regex(/^[^\x00-\x1f]+$/);
-const product = label.refine((v) => products.includes(v));
-const size = label.refine((v) => sizes.includes(v));
+const optionalText = z
+  .string()
+  .trim()
+  .max(90)
+  .regex(/^[^\x00-\x1f]*$/);
+const privateLabels = z
+  .array(
+    z
+      .object({
+        brand: label,
+        style: optionalText,
+        cut: optionalText.max(48),
+        size: label.max(24),
+        review: reviewSchema.optional(),
+      })
+      .strict(),
+  )
+  .max(100);
+const product = label.transform(normalizeProduct).refine((v) => products.includes(v));
+const size = label.transform(tagSize).refine((v) => sizes.includes(v));
 const deadline = z
   .string()
   .date()
   .refine((v) => v >= eastern());
 const items = z
   .array(z.object({ product, size }))
+  .max(products.length)
+  .refine((a) => new Set(a.map((v) => v.product)).size === a.length);
+const wardrobeItems = z
+  .array(z.object({ product, size, review: reviewSchema.optional() }))
   .max(products.length)
   .refine((a) => new Set(a.map((v) => v.product)).size === a.length);
 const roster = z
@@ -35,12 +60,15 @@ const code = () => randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase();
 const revision = z.number().int().nonnegative();
 const event = (key: string) =>
   queryOne('SELECT ' + eventCols + ' FROM club_events WHERE id=$1', [key]);
-const canonical = (brand: string, line: string) => brand + ' · ' + line;
+const canonical = (brand: string, line: string) => normalizeProduct(brand + ' · ' + line);
 
 async function wardrobeFor(uid: number, profileId: number) {
-  const pass = await queryOne('SELECT consent,rev FROM club_passports WHERE uid=$1', [uid]);
+  const pass = await queryOne(
+    'SELECT consent,rev,private_labels,detail_opt_in FROM club_passports WHERE uid=$1',
+    [uid],
+  );
   const saved = await query(
-    "SELECT brand,product_name,size_label FROM profile_items WHERE profile_id=$1 AND (club_favorite OR $2) AND fit_rating='perfect' ORDER BY club_favorite DESC,id DESC",
+    "SELECT brand,product_name,size_label,wear_review FROM profile_items WHERE profile_id=$1 AND NOT pending_label AND (club_favorite OR ($2 AND (fit_rating='perfect' OR wear_review IS NOT NULL))) ORDER BY club_favorite DESC,id DESC",
     [profileId, !pass?.rev],
   );
   const wardrobe: Item[] = [];
@@ -48,10 +76,14 @@ async function wardrobeFor(uid: number, profileId: number) {
     const product = canonical(row.brand, row.product_name);
     if (
       products.includes(product) &&
-      sizes.includes(row.size_label) &&
+      sizes.includes(tagSize(row.size_label)) &&
       !wardrobe.some((v) => v.product === product)
     )
-      wardrobe.push({ product, size: row.size_label });
+      wardrobe.push({
+        product,
+        size: tagSize(row.size_label),
+        review: row.wear_review ?? undefined,
+      });
   }
   return { wardrobe, pass };
 }
@@ -106,6 +138,14 @@ clubRouter.post('/', async (req, res) => {
         email: user.email,
         events,
         wardrobe,
+        labels: pass?.private_labels ?? [],
+        preferences:
+          (
+            await queryOne('SELECT polo_preferences FROM shopper_profiles WHERE id=$1', [
+              user.profile_id,
+            ])
+          )?.polo_preferences ?? {},
+        detailOptIn: !!pass?.detail_opt_in,
         consent: !!pass?.consent,
         rev: pass?.rev || 0,
       });
@@ -155,28 +195,26 @@ clubRouter.post('/', async (req, res) => {
         refs = items.parse(b.items);
       if (refs.length < 1 || refs.length > 3 || refs.some((i) => i.product === target))
         return error(400, 'Choose 1–3 other styles.');
-      // Count unique, consenting accounts whose favorites match every reference.
+      const pref = preferenceSchema.parse(b.preferences ?? {});
       const result = await query(
         `WITH favorites AS (
- SELECT u.id, i.brand || ' · ' || i.product_name AS product, i.size_label AS size
- FROM club_passports c JOIN auth_users u ON c.uid=u.id JOIN profile_items i ON i.profile_id=u.profile_id
- WHERE c.consent AND i.club_favorite AND i.fit_rating='perfect' AND u.id<>$1
- ) SELECT f.size,COUNT(DISTINCT f.id)::int AS n FROM favorites f
- WHERE f.product=$2 AND NOT EXISTS(
- SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS r(product text,size text) WHERE NOT EXISTS(
- SELECT 1 FROM favorites m WHERE m.id=f.id AND m.product=r.product AND m.size=r.size))
- GROUP BY f.size`,
-        [user?.id || 0, target, JSON.stringify(refs)],
+        SELECT u.id, i.brand || ' · ' || i.product_name AS product, i.size_label AS size,
+          c.detail_opt_in AS detailed, s.polo_preferences AS prefs,i.wear_review AS notes
+        FROM club_passports c JOIN auth_users u ON c.uid=u.id JOIN profile_items i ON i.profile_id=u.profile_id
+          JOIN shopper_profiles s ON s.id=i.profile_id
+        WHERE c.consent AND NOT i.pending_label AND i.club_favorite AND i.fit_rating='perfect' AND u.id<>$1
+        ) SELECT f.size,COUNT(DISTINCT f.id)::int AS n,
+        COUNT(DISTINCT f.id) FILTER (WHERE f.detailed AND f.notes->>'again'='Yes')::int AS repeat
+        FROM favorites f WHERE f.product=$2
+        AND ($4::text IS NULL OR (f.detailed AND f.prefs->>'shape'=$4))
+        AND ($5::text IS NULL OR (f.detailed AND f.notes->>($5::text)='right'))
+        AND NOT EXISTS(
+          SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS r(product text,size text) WHERE NOT EXISTS(
+          SELECT 1 FROM favorites m WHERE m.id=f.id AND m.product=r.product AND m.size=r.size))
+        GROUP BY f.size`,
+        [user?.id || 0, target, JSON.stringify(refs), pref.shape ?? null, pref.area ?? null],
       );
-      const counts = sizes.map((s) => Number(result.find((x) => x.size === s)?.n || 0));
-      const n = counts.reduce((a, b) => a + b, 0),
-        best = Math.max(...counts);
-      if (n < 10) return res.json({ total: 0, pick: null, best: 0 });
-      return res.json({
-        total: n,
-        pick: best / n >= 0.65 ? sizes[counts.indexOf(best)] : null,
-        best,
-      });
+      return res.json(summarize(result, sizes));
     }
     if (!user) return error(401, 'Please sign in again.');
     if (op === 'shareGet') {
@@ -191,7 +229,9 @@ clubRouter.post('/', async (req, res) => {
       if (!card.items.length) return error(400, 'Choose at least one favorite.');
       const { wardrobe } = await wardrobeFor(user.id, user.profile_id);
       if (
-        !card.items.every((x) => wardrobe.some((y) => y.product === x.product && y.size === x.size))
+        !card.items.every((x) =>
+          wardrobe.some((y) => favorite(y) && y.product === x.product && y.size === x.size),
+        )
       )
         return error(409, 'Your favorites changed. Reload before sharing.');
       const previous = id.nullish().parse(b.previous);
@@ -218,8 +258,11 @@ clubRouter.post('/', async (req, res) => {
         : error(404, 'Link unavailable. Reload to check sharing.');
     }
     if (op === 'passport') {
-      const refs = items.parse(b.items),
-        opt = z.boolean().parse(b.consent);
+      const refs = wardrobeItems.parse(b.items),
+        opt = z.boolean().parse(b.consent) && refs.some(favorite),
+        pref = preferenceSchema.optional().parse(b.preferences),
+        detail = opt && z.boolean().parse(b.detailOptIn ?? false),
+        labels = b.labels === undefined ? null : JSON.stringify(privateLabels.parse(b.labels));
       const client = await db.connect();
       try {
         await client.query('BEGIN');
@@ -227,24 +270,51 @@ clubRouter.post('/', async (req, res) => {
           user.id,
         ]);
         const { rows } = await client.query(
-          'UPDATE club_passports SET rev=rev+1,consent=$1 WHERE uid=$2 AND rev=$3 RETURNING rev',
-          [opt && refs.length > 0, user.id, revision.parse(b.rev)],
+          'UPDATE club_passports SET rev=rev+1,consent=$1,private_labels=COALESCE($4::jsonb,private_labels),detail_opt_in=$5 WHERE uid=$2 AND rev=$3 RETURNING rev',
+          [opt, user.id, revision.parse(b.rev), labels, detail],
         );
         if (!rows.length) {
           await client.query('ROLLBACK');
           return error(409, 'Your Passport changed. Reload before editing.');
         }
-        // Preserve all stamps created outside the club flow.
+        if (pref)
+          await client.query(
+            'UPDATE shopper_profiles SET polo_preferences=$1::jsonb,fit_preference=$2 WHERE id=$3',
+            [
+              JSON.stringify(pref),
+              pref.shape === 'Trim' ? 'trim' : pref.shape === 'Relaxed' ? 'relaxed' : 'standard',
+              user.profile_id,
+            ],
+          );
+        // Preserve stamps created outside the club flow.
         await client.query('DELETE FROM profile_items WHERE profile_id=$1 AND club_favorite', [
           user.profile_id,
         ]);
         for (const item of refs) {
           const [brand, line] = item.product.split(' · ');
           await client.query(
-            "INSERT INTO profile_items(profile_id,brand,product_name,size_label,fit_rating,club_favorite) VALUES ($1,$2,$3,$4,'perfect',true)",
-            [user.profile_id, brand, line, item.size],
+            'INSERT INTO profile_items(profile_id,brand,product_name,size_label,fit_rating,club_favorite,wear_review) VALUES ($1,$2,$3,$4,$5,true,$6::jsonb)',
+            [
+              user.profile_id,
+              brand,
+              line,
+              item.size,
+              favorite(item)
+                ? 'perfect'
+                : item.review?.overall === 'perfect'
+                  ? ''
+                  : (item.review?.overall ?? ''),
+              item.review ? JSON.stringify(item.review) : null,
+            ],
           );
         }
+        const reviewed = refs.filter((i) => i.review !== undefined);
+        if (reviewed.length)
+          await client.query(
+            `DELETE FROM survey_items si USING survey_respondents sr,jsonb_to_recordset($2::jsonb) AS r(product text,size text)
+           WHERE sr.email=$1 AND si.respondent_id=sr.id AND si.brand || ' · ' || si.product_name=r.product AND si.size_label=r.size`,
+            [user.email, JSON.stringify(reviewed.map(({ product, size }) => ({ product, size })))],
+          );
         await client.query('COMMIT');
         return res.json({ rev: rows[0].rev });
       } catch (e) {

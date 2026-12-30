@@ -697,6 +697,8 @@
     border-top: 1px solid rgba(212,201,168,0.18);
   }
 </style>
+<link rel="stylesheet" href="/club/shirt.css">
+<script defer src="/club/wardrobe.js"></script>
 </head>
 <body>
 <div class="top-bar" id="topBar">
@@ -772,9 +774,9 @@
         </div>
         <div class="field"><label>Email *</label><input type="email" id="email" placeholder="you@example.com" autocomplete="email" required></div>
       </div>
-      <div class="step" data-step="2">
-        <div class="step-heading">Your measurements</div>
-        <div class="step-sub">The basics help us match sizing across brands. Skip what you don't know.</div>
+      <div class="step" data-step="3">
+        <div class="step-heading">Optional measurements</div>
+        <div class="step-sub">You can skip this step. Start with shirts you know and how you like them to fit.</div>
         <div class="row">
           <div class="field">
             <label>Height</label>
@@ -798,36 +800,28 @@
         </div>
         <div class="field"><label>Chest (in) — optional</label><input type="text" id="chestMeasurement" placeholder="42" inputmode="numeric"></div>
       </div>
-      <div class="step" data-step="3">
+      <div class="step" data-step="2">
         <div class="step-heading">How do you like your tops to fit?</div>
-        <div class="step-sub">This shapes every recommendation we give you.</div>
+        <div class="step-sub">Choose the fit you want, or skip this step if you’re unsure.</div>
         <div class="field">
           <div class="card-group three" id="fitGroup">
             <div class="card-option" data-value="trim">Trim<span class="card-sub">Tailored, closer to body</span></div>
-            <div class="card-option selected" data-value="standard">Standard<span class="card-sub">Classic everyday fit</span></div>
+            <div class="card-option" data-value="standard">Classic<span class="card-sub">Classic everyday fit</span></div>
             <div class="card-option" data-value="relaxed">Relaxed<span class="card-sub">Roomy, easy</span></div>
           </div>
-          <input type="hidden" id="fitPreference" value="standard">
+          <input type="hidden" id="fitPreference" value="">
+          <label for="fitArea" style="display:block;margin-top:20px">Where does fit matter most?</label>
+          <select id="fitArea"><option value="">No particular area</option><option value="chest">Chest</option><option value="shoulders">Shoulders</option><option value="waist">Waist</option><option value="sleeves">Sleeve length</option><option value="length">Shirt length</option></select>
         </div>
       </div>
       <div class="step" data-step="4">
         <div class="step-heading">Stamp your wardrobe</div>
-        <div class="step-sub">Add items you already own and love — no limit. Come back anytime to add more, and the recommendations get sharper with every stamp.</div>
+        <div class="step-sub">Type what you know or pick a suggestion. We only use matched shirts for recommendations.</div>
         <div class="stamps-area" id="stampsArea">
           <div class="empty-stamps" id="emptyMsg">No stamps yet — add your first item below</div>
         </div>
         <div id="addFormWrap" style="display:none">
-          <div class="add-form">
-            <div class="row">
-              <div class="field"><label>Brand *</label><input type="text" id="newBrand" placeholder="Peter Millar"></div>
-              <div class="field"><label>Product</label><input type="text" id="newProduct" placeholder="Crown Sport Polo"></div>
-            </div>
-            <div class="row">
-              <div class="field"><label>Size *</label><select id="newSize"><option value="">-</option><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option><option>XXL</option></select></div>
-              <div class="field"><label>Fit</label><select id="newFit"><option value="">-</option><option value="too_tight">Too tight</option><option value="slightly_snug">Slightly snug</option><option value="perfect">Perfect</option><option value="slightly_loose">Slightly loose</option><option value="too_loose">Too loose</option></select></div>
-            </div>
-            <button type="button" class="stamp-btn" id="stampBtn">&#9733; Stamp My Passport</button>
-          </div>
+          <div class="add-form" id="shirtFields"></div>
         </div>
         <button type="button" class="add-item-trigger" id="addTrigger">+ Add an item from your wardrobe</button>
       </div>
@@ -869,12 +863,11 @@
   var stamps = [];
   var currentStep = 1;
   var TOTAL_STEPS = 4;
-  var STEP_LABELS = { 1: "Step 1 of 4 · About you", 2: "Step 2 of 4 · Measurements", 3: "Step 3 of 4 · Fit preference", 4: "Step 4 of 4 · Wardrobe" };
+  var STEP_LABELS = { 1: "Step 1 of 4 · About you", 2: "Step 2 of 4 · Fit preference", 3: "Step 3 of 4 · Optional measurements", 4: "Step 4 of 4 · Wardrobe" };
   var stampsArea = document.getElementById("stampsArea");
   var emptyMsg = document.getElementById("emptyMsg");
   var addTrigger = document.getElementById("addTrigger");
   var addFormWrap = document.getElementById("addFormWrap");
-  var stampBtn = document.getElementById("stampBtn");
   var form = document.getElementById("profileForm");
   var saveBtn = document.getElementById("saveBtn");
   var nextBtn = document.getElementById("nextBtn");
@@ -970,10 +963,9 @@
   document.getElementById("switchToLogin").addEventListener("click", function() { registerPanel.classList.remove("open"); loginPanel.classList.add("open"); document.getElementById("loginEmail").focus(); });
   document.getElementById("logoutBtn").addEventListener("click", function(e) {
     e.preventDefault(); setLoggedOut();
-    form.reset(); stamps = []; renderStamps();
+    form.reset(); document.dispatchEvent(new Event("zr-reset")); stamps = []; renderStamps();
     document.querySelectorAll(".card-option.selected").forEach(function(el) { el.classList.remove("selected"); });
-    document.querySelector('#fitGroup .card-option[data-value="standard"]').classList.add("selected");
-    document.getElementById("fitPreference").value = "standard";
+    document.getElementById("fitPreference").value = "";
     successPage.style.display = "none"; form.style.display = "block";
     saveBtn.textContent = "Save Passport"; goToStep(1);
   });
@@ -1052,20 +1044,16 @@
   // DELETE endpoint instead of just dropping it from local state.
   addTrigger.addEventListener("click", function() {
     addFormWrap.style.display = addFormWrap.style.display === "none" ? "block" : "none";
-    if (addFormWrap.style.display === "block") document.getElementById("newBrand").focus();
+    if (addFormWrap.style.display === "block") document.querySelector("#shirtFields input")?.focus();
   });
-  stampBtn.addEventListener("click", function() {
-    var brand = document.getElementById("newBrand").value.trim();
-    var product = document.getElementById("newProduct").value.trim();
-    var size = document.getElementById("newSize").value;
-    var fit = document.getElementById("newFit").value;
-    if (!brand || !size) { alert("Brand and size are required to stamp your passport."); return; }
-    stamps.push({ brand: brand, productName: product || brand + " Polo", sizeLabel: size, fitRating: fit });
+  document.addEventListener("zr-stamp", function(e) {
+    var added = e.detail;
+    var same = stamps.findIndex(function(s) {
+      return s.brand.toLowerCase()===added.brand.toLowerCase() && s.productName.toLowerCase()===added.productName.toLowerCase() && s.sizeLabel.toLowerCase()===added.sizeLabel.toLowerCase();
+    });
+    if (same === -1) stamps.push(added);
+    else stamps[same] = Object.assign({}, stamps[same], added);
     renderStamps();
-    document.getElementById("newBrand").value = "";
-    document.getElementById("newProduct").value = "";
-    document.getElementById("newSize").value = "";
-    document.getElementById("newFit").value = "";
   });
   function renderStamps() {
     var existing = stampsArea.querySelectorAll(".stamp");
@@ -1076,7 +1064,7 @@
       var s = stamps[j];
       var el = document.createElement("div");
       el.className = "stamp " + COLORS[j % COLORS.length];
-      el.innerHTML = '<span class="remove-stamp" data-idx="' + j + '">&times;</span><span class="stamp-brand">' + esc(s.brand) + '</span><span class="stamp-detail">' + esc(s.productName) + (s.fitRating ? ' &middot; ' + esc(s.fitRating.replace(/_/g,' ')) : '') + '</span><span class="stamp-size">' + esc(s.sizeLabel) + '</span>';
+      el.innerHTML = '<span class="remove-stamp" data-idx="' + j + '">&times;</span><span class="stamp-brand">' + esc(s.brand) + '</span><span class="stamp-detail">' + esc(s.productName) + (s.pending ? " &middot; Unmatched" : "") + (s.summary ? ' &middot; ' + esc(s.summary) : s.fitRating ? ' &middot; ' + esc(s.fitRating.replace(/_/g,' ')) : '') + '</span><span class="stamp-size">' + esc(s.sizeLabel) + '</span>';
       stampsArea.appendChild(el);
     }
     var removeBtns = stampsArea.querySelectorAll(".remove-stamp");
@@ -1120,8 +1108,8 @@
         weight: document.getElementById("weight").value.trim(),
         buildType: document.getElementById("buildType").value,
         chestMeasurement: document.getElementById("chestMeasurement").value.trim(),
-        fitPreference: document.getElementById("fitPreference").value,
-        items: stamps.map(function(s, i) { return { brand: s.brand, productName: s.productName, sizeLabel: s.sizeLabel, fitRating: s.fitRating, isPrimary: i === 0 }; })
+        fitPreference: document.getElementById("fitPreference").value,fitArea:document.getElementById("fitArea").value,
+        items: stamps.filter(function(s) { return !s.id || s.label; }).map(function(s) { return { label: s.label, review:s.review, brand: s.brand, productName: s.productName, sizeLabel: s.sizeLabel, fitRating: s.fitRating, isPrimary: stamps.indexOf(s) === 0 }; })
       })
     })
       .then(function(r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
@@ -1133,7 +1121,7 @@
         // Refresh stamps from server response so any new ids are captured
         if (data.items) {
           stamps = data.items.map(function(it) {
-            return { id: it.id, brand: it.brand, productName: it.productName, sizeLabel: it.sizeLabel, fitRating: it.fitRating || "" };
+            return { id: it.id, summary:it.summary,review:it.review, pending: it.pending, brand: it.brand, productName: it.productName, sizeLabel: it.sizeLabel, fitRating: it.fitRating || "" };
           });
         }
         // The user has now saved a passport — Find My Size becomes available,
@@ -1188,8 +1176,11 @@
         document.getElementById("buildType").value = p.buildType;
       }
     }
-    var fitVal = p.fitPreference || "standard";
-    var fitEl = document.querySelector('#fitGroup .card-option[data-value="' + fitVal + '"]');
+    document.getElementById('fitArea').value=p.fitArea||'';
+    var fitVal = p.poloFit === undefined ? p.fitPreference : p.poloFit;
+    document.getElementById("fitPreference").value = "";
+    document.querySelectorAll("#fitGroup .card-option").forEach(function(el) { el.classList.remove("selected"); });
+    var fitEl = ['standard','relaxed','trim'].indexOf(fitVal)>=0 && document.querySelector('#fitGroup .card-option[data-value="' + fitVal + '"]');
     if (fitEl) {
       document.querySelectorAll("#fitGroup .card-option").forEach(function(el) { el.classList.remove("selected"); });
       fitEl.classList.add("selected");
@@ -1201,6 +1192,7 @@
         stamps.push({
           id: data.items[i].id,           // server-side id — enables DELETE
           brand: data.items[i].brand,
+          pending: data.items[i].pending,summary:data.items[i].summary,review:data.items[i].review,
           productName: data.items[i].productName,
           sizeLabel: data.items[i].sizeLabel,
           fitRating: data.items[i].fitRating || ""

@@ -1,17 +1,4 @@
-export const sizes = ['S', 'M', 'L', 'XL', '2XL'];
-export const styles = [
-  ['Peter Millar', 'Summer Comfort Classic'],
-  ['Holderness & Bourne', 'Signature'],
-  ['FootJoy', 'Performance Traditional'],
-  ['Nike', 'Dri-FIT Micro Pique 2.0'],
-  ['Under Armour', 'Tech Loose'],
-  ['TravisMathew', 'Coto Performance'],
-  ['Peter Millar', 'Crown Sport Classic'],
-  ['Under Armour', 'Performance Athletic'],
-  ['Nike', 'Dri-FIT Crosshatch Performance'],
-];
-export const products = styles.map(([brand, line]) => brand + ' · ' + line);
-export type Item = { product: string; size: string };
+export { products, sizes, styles, type Item } from './shirt';
 export type Player = {
   token: string;
   code: string;

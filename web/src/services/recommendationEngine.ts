@@ -1,6 +1,6 @@
 import { ProductSize, ExternalReferenceItem, RecommendationResponse } from '../types';
 import { query } from '../db';
-import { normalizeBrand } from './brandNormalizer';
+import { exactBrand, tagSize } from '../shirt';
 
 const CHEST_WEIGHT = 0.5;
 const SHOULDER_WEIGHT = 0.3;
@@ -41,86 +41,40 @@ interface CollaborativeMatch {
 }
 
 /**
- * Look up survey respondents who own the same reference brand + size,
- * then see what sizes they wear in products similar to the target.
+ * Look up survey respondents who own the same reference style, cut and size,
+ * then see what sizes they wear in the target product.
  */
 async function getCollaborativeSignal(
   reference: ExternalReferenceItem,
   productSizes: ProductSize[],
   targetProductTitle?: string,
 ): Promise<CollaborativeMatch | null> {
-  // Normalize the incoming brand so typo'd or abbreviated input still matches
-  // the canonical brand names stored in survey_items.
-  const referenceBrand = normalizeBrand(reference.brand);
-
-  // Find survey respondents who own this brand in this size.
-  // We also check survey_items writes pre-normalization, so still LOWER-compare.
-  const matchingItems = await query<any>(
-    `SELECT si.respondent_id, si.brand, si.product_name, si.size_label, si.fit_rating
-     FROM survey_items si
-     WHERE LOWER(si.brand) = LOWER($1)
-       AND LOWER(si.size_label) = LOWER($2)`,
-    [referenceBrand, reference.size_label]
+  // Only respondents who confirmed both exact lines can vote. A generic shop
+  // product without a target identity can still use the measurement engine.
+  const target = productSizes[0] as ProductSize & Partial<ExternalReferenceItem>;
+  if (!target?.brand || !target.product_name || !reference.product_name ||
+      (target.brand === reference.brand && target.product_name === reference.product_name) ||
+      target.product_name !== targetProductTitle) return null;
+  const pairs = await query<{respondent_id:number; original:string; choice:string}>(
+    `SELECT DISTINCT a.respondent_id,a.size_label AS original,b.size_label AS choice
+     FROM survey_items a JOIN survey_items b ON a.respondent_id=b.respondent_id
+     WHERE LOWER(a.brand)=LOWER($1) AND LOWER(a.product_name)=LOWER($2)
+       AND LOWER(b.brand)=LOWER($3) AND LOWER(b.product_name)=LOWER($4)
+       AND a.fit_rating='perfect' AND b.fit_rating='perfect'`,
+    [exactBrand(reference.brand),reference.product_name,exactBrand(target.brand),target.product_name]
   );
-
-  if (matchingItems.length === 0) return null;
-
-  // Get all respondent IDs who match
-  const respondentIds = [...new Set(matchingItems.map((m: any) => m.respondent_id))];
-
-  // For those respondents, find ALL other items they own
-  const placeholders = respondentIds.map((_: any, i: number) => `$${i + 1}`).join(',');
-  const otherItems = await query<any>(
-    `SELECT si.respondent_id, si.brand, si.product_name, si.size_label, si.fit_rating
-     FROM survey_items si
-     WHERE si.respondent_id IN (${placeholders})
-       AND NOT (LOWER(si.brand) = LOWER($${respondentIds.length + 1})
-                AND LOWER(si.size_label) = LOWER($${respondentIds.length + 2}))`,
-    [...respondentIds, reference.brand, reference.size_label]
-  );
-
-  // Now count size votes from these "similar" shoppers.
-  // We look at ALL their items because each one tells us about their sizing.
-  // The available sizes for the target product constrain the vote.
-  const availableSizes = new Set(productSizes.map(ps => ps.size_label.toUpperCase()));
-  const sizeVotes: Record<string, number> = {};
-
-  for (const item of otherItems) {
-    const normalizedSize = item.size_label.toUpperCase().trim();
-    if (availableSizes.has(normalizedSize)) {
-      sizeVotes[normalizedSize] = (sizeVotes[normalizedSize] || 0) + 1;
-    }
+  const choices = new Map<number,Set<string>>();
+  for (const row of pairs) {
+    if (tagSize(row.original)!==tagSize(reference.size_label)) continue;
+    const set = choices.get(row.respondent_id)??new Set<string>();
+    set.add(tagSize(row.choice));
+    choices.set(row.respondent_id,set);
   }
-
-  // Also check if respondents have body measurements that help
-  const respondentsWithChest = await query<any>(
-    `SELECT sr.id, sr.chest_measurement, sr.build_type
-     FROM survey_respondents sr
-     WHERE sr.id IN (${placeholders})
-       AND sr.chest_measurement IS NOT NULL
-       AND sr.chest_measurement != ''`,
-    respondentIds
-  );
-
-  // Parse chest measurements and try to match to closest product size
-  for (const resp of respondentsWithChest) {
-    const chestNum = parseFloat(resp.chest_measurement);
-    if (!isNaN(chestNum) && chestNum > 20 && chestNum < 60) {
-      // Find the closest size by chest measurement
-      let bestSize = '';
-      let bestDiff = Infinity;
-      for (const ps of productSizes) {
-        const diff = Math.abs(ps.chest_inches - chestNum);
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          bestSize = ps.size_label.toUpperCase();
-        }
-      }
-      if (bestSize) {
-        // Body measurement vote counts as 0.5 (weaker than an actual item preference)
-        sizeVotes[bestSize] = (sizeVotes[bestSize] || 0) + 0.5;
-      }
-    }
+  const sizeVotes:Record<string,number>=Object.create(null);
+  for(const set of choices.values()) {
+    if(set.size!==1)continue;
+    const match=productSizes.find(s=>set.has(tagSize(s.size_label)));
+    if(match)sizeVotes[match.size_label]=(sizeVotes[match.size_label]??0)+1;
   }
 
   if (Object.keys(sizeVotes).length === 0) return null;

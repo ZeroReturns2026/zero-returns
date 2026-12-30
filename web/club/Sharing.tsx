@@ -304,7 +304,7 @@ async function guest(op: string, args: object) {
   return r.json();
 }
 
-function Compare({ items }: { items: Item[] }) {
+function Compare({ items, fit }: { items: Item[]; fit: string }) {
   const [target, pick] = useState(''),
     [message, show] = useState(''),
     [busy, set] = useState(false);
@@ -314,7 +314,11 @@ function Compare({ items }: { items: Item[] }) {
     set(true);
     show('');
     try {
-      const r = await guest('match', { target, items: items.slice(0, 3) });
+      const r = await guest('match', {
+        target,
+        items: items.slice(0, 3),
+        preferences: fit ? { shape: fit } : {},
+      });
       show(
         r.pick
           ? 'Suggested size ' +
@@ -388,7 +392,7 @@ export function GuestView({ token, mark }: { token: string; mark: ReactNode }) {
             <Gift className="big" />
             <h2>Shopping for a gift?</h2>
             <p>Start with a listed style and size. Keep the color or club logo a surprise.</p>
-            <Compare items={view.card.items} />
+            <Compare items={view.card.items} fit={view.card.fit} />
             <a className="link" href="/club">
               Create my own Fit Passport →
             </a>

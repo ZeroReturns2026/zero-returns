@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query, queryOne } from '../db';
 import { recommendSize } from '../services/recommendationEngine';
-import { normalizeBrand } from '../services/brandNormalizer';
+import { exactBrand as normalizeBrand, tagSize } from '../shirt';
 import { ExternalReferenceItem } from '../types';
 
 export const passportRecsRouter = Router();
@@ -12,12 +12,12 @@ export const passportRecsRouter = Router();
 // surface 1-2 "not all mediums are the same" picks — but only when those
 // picks already meet the engine's confidence threshold.
 // ---------------------------------------------------------------------------
-const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', '4XL'];
+const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'];
 
 function computeTypicalSize(stamps: any[]): string | null {
   const counts: Record<string, number> = {};
   for (const s of stamps) {
-    const sz = (s.size_label || '').toUpperCase().trim();
+    const sz = tagSize(s.size_label || '');
     if (!sz) continue;
     counts[sz] = (counts[sz] || 0) + 1;
   }
@@ -67,64 +67,16 @@ function inRange(row: ExternalReferenceItem, range: { min: number; max: number }
   return c >= range.min && c <= range.max;
 }
 
-/**
- * Find the best matching reference row for a stamp. Three-tier match:
- *   1. Exact: same brand + product_name + size (after normalization)
- *   2. Loose: same brand + size, with product_name overlap either way
- *      (handles "Dri-FIT Standard" stamp ↔ "Dri-FIT Standard (Slim)" reference)
- *   3. Fallback: same brand + size, any product (factory rows preferred)
- */
+// Never infer a cut from a different product in the same brand.
 async function findReferenceForStamp(stamp: any): Promise<ExternalReferenceItem | null> {
-  const brand = normalizeBrand(stamp.brand || '');
-  const productName = (stamp.product_name || '').trim();
-  const sizeLabel = (stamp.size_label || '').trim();
-  if (!brand || !sizeLabel) return null;
-
-  // Tier 1: exact match
-  if (productName) {
-    const exact = await queryOne<ExternalReferenceItem>(
-      `SELECT * FROM external_reference_items
-       WHERE LOWER(brand) = LOWER($1)
-         AND LOWER(product_name) = LOWER($2)
-         AND LOWER(size_label) = LOWER($3)
-       LIMIT 1`,
-      [brand, productName, sizeLabel]
-    );
-    if (exact) return exact;
-  }
-
-  // Tier 2: brand + size + product-name overlap. Either direction —
-  // stamp's name might be a prefix of ours ("Dri-FIT Standard" in
-  // "Dri-FIT Standard (Slim)") or vice versa.
-  if (productName) {
-    const loose = await queryOne<ExternalReferenceItem>(
-      `SELECT * FROM external_reference_items
-       WHERE LOWER(brand) = LOWER($1)
-         AND LOWER(size_label) = LOWER($2)
-         AND (
-           LOWER(product_name) LIKE '%' || LOWER($3) || '%'
-           OR LOWER($3) LIKE '%' || LOWER(product_name) || '%'
-         )
-       ORDER BY
-         CASE WHEN source = 'factory' THEN 0 ELSE 1 END,
-         id ASC
-       LIMIT 1`,
-      [brand, sizeLabel, productName]
-    );
-    if (loose) return loose;
-  }
-
-  // Tier 3: brand + size only — best we can do
-  return await queryOne<ExternalReferenceItem>(
+  if (stamp.pending_label || !stamp.product_name || !stamp.size_label) return null;
+  const rows=await query<ExternalReferenceItem>(
     `SELECT * FROM external_reference_items
-     WHERE LOWER(brand) = LOWER($1)
-       AND LOWER(size_label) = LOWER($2)
-     ORDER BY
-       CASE WHEN source = 'factory' THEN 0 ELSE 1 END,
-       id ASC
-     LIMIT 1`,
-    [brand, sizeLabel]
+       WHERE LOWER(brand)=LOWER($1) AND LOWER(product_name)=LOWER($2)
+       ORDER BY CASE WHEN source='factory' THEN 0 ELSE 1 END, id`,
+    [normalizeBrand(stamp.brand),stamp.product_name]
   );
+  return rows.find(r=>tagSize(r.size_label)===tagSize(stamp.size_label))??null;
 }
 
 /**
@@ -132,7 +84,7 @@ async function findReferenceForStamp(stamp: any): Promise<ExternalReferenceItem 
  * that has matching reference measurements, and return it as the "reference"
  * for measurement-based recommendations.
  *
- * "Matching" uses the three-tier fallback in findReferenceForStamp().
+ * Only exact reference styles and tag sizes qualify.
  *
  * Preference order for which stamp becomes the reference:
  *   1. Stamps for `preferredBrand` (after normalization) — when the user
@@ -159,12 +111,14 @@ async function getUserReference(
   const normPreferred = preferredBrand ? normalizeBrand(preferredBrand).toLowerCase() : '';
 
   const stamps = await query<any>(
-    `SELECT * FROM profile_items WHERE profile_id = $1
+    `SELECT * FROM profile_items WHERE profile_id = $1 AND NOT pending_label AND fit_rating='perfect'
      ORDER BY
+       CASE WHEN wear_review->>'again'='Yes' THEN 0 ELSE 1 END,
+       CASE WHEN wear_review->>($3::text)='right' THEN 0 ELSE 1 END,
        CASE WHEN $2 <> '' AND LOWER(brand) = $2 THEN 0 ELSE 1 END,
        CASE WHEN fit_rating = 'perfect' THEN 0 ELSE 1 END,
        id DESC`,
-    [profile.id, normPreferred]
+    [profile.id, normPreferred,profile.polo_preferences?.area??null]
   );
 
   for (const stamp of stamps) {
@@ -194,7 +148,7 @@ passportRecsRouter.post('/find-size', async (req, res) => {
     }
     if (!userData.reference) {
       return res.status(400).json({
-        error: 'None of your stamps match a brand we have measurements for yet. Add a stamp for a brand on the Factory Measurements list and try again.',
+        error: 'We need a matched style and tag size before we can suggest a size.',
       });
     }
 
@@ -238,51 +192,27 @@ passportRecsRouter.post('/find-size', async (req, res) => {
 
     const fitPref = (userData.profile.fit_preference || 'standard') as 'trim' | 'standard' | 'relaxed';
 
-    // ── Stamp-override ───────────────────────────────────────────────
-    // For brands the user owns, their passport stamps are authoritative.
-    // We pre-compute their size distribution at this brand (excluding any
-    // stamps they've marked too_tight or too_loose — those are explicitly
-    // not "wearable" feedback). For each candidate product, if any of the
-    // user's stamp sizes are available in that product's size run, we
-    // override the engine and recommend the most-stamped size at 97%
-    // confidence. The engine only runs for products where the user has
-    // never stamped a size that's in the run.
-    const stampsAtBrand = userData.stamps.filter((s) => {
-      const stampBrandNorm = normalizeBrand(s.brand || '').toLowerCase();
-      const fr = (s.fit_rating || '').toLowerCase();
-      return stampBrandNorm === normBrand.toLowerCase()
-          && fr !== 'too_tight'
-          && fr !== 'too_loose';
-    });
-
-    const stampSizeCounts: Record<string, number> = {};
-    for (const s of stampsAtBrand) {
-      const sz = (s.size_label || '').toUpperCase().trim();
-      if (sz) stampSizeCounts[sz] = (stampSizeCounts[sz] || 0) + 1;
-    }
-
-    function pickStampSize(productSizes: ExternalReferenceItem[]): string | null {
-      const available = new Set(productSizes.map((r) => (r.size_label || '').toUpperCase().trim()));
-      const candidates = Object.entries(stampSizeCounts)
-        .filter(([sz]) => available.has(sz))
-        .sort((a, b) => b[1] - a[1]); // most-stamped first
-      return candidates.length > 0 ? candidates[0][0] : null;
-    }
-
+    const rejected=await query<any>(
+      `SELECT product_name,size_label FROM profile_items
+       WHERE profile_id=$1 AND NOT pending_label AND LOWER(brand)=LOWER($2)
+       AND fit_rating<>'perfect' AND (fit_rating<>'' OR (wear_review IS NOT NULL AND wear_review<>'{}'::jsonb))`,
+      [userData.profile.id,normBrand]
+    )
+    // A known size overrides a suggestion only for that exact cut.
     const options: any[] = [];
     for (const [productName, sizes] of Object.entries(productGroups)) {
-      const overrideSize = pickStampSize(sizes);
-      if (overrideSize) {
-        // User owns this brand at a size that's available here → trust the
-        // wardrobe, skip the engine.
-        const stampCount = stampSizeCounts[overrideSize];
+      const owned = userData.stamps.find(s =>
+        normalizeBrand(s.brand).toLowerCase() === normBrand.toLowerCase() &&
+        s.product_name.toLowerCase() === productName.toLowerCase() &&
+        s.fit_rating === 'perfect' &&
+        sizes.some(r=>tagSize(r.size_label)===tagSize(s.size_label))
+      );
+      if (owned) {
         options.push({
           product: productName,
-          recommendedSize: overrideSize,
+          recommendedSize: owned.size_label,
           confidence: 97,
-          fitNote: stampCount > 1
-            ? `You own ${stampCount} ${normBrand} ${overrideSize} pieces and like them — same here.`
-            : `Based on your ${normBrand} ${overrideSize} stamp.`,
+          fitNote: `You saved ${normBrand} ${productName} in ${owned.size_label} as a favorite.`,
           source: 'wardrobe',
         });
         continue;
@@ -296,6 +226,7 @@ passportRecsRouter.post('/find-size', async (req, res) => {
         },
         productName
       );
+      if(rejected.some(x=>x.product_name.toLowerCase()===productName.toLowerCase()&&tagSize(x.size_label)===tagSize(result.recommendedSize)))continue
       options.push({
         product: productName,
         recommendedSize: result.recommendedSize,
@@ -357,9 +288,8 @@ passportRecsRouter.get('/brand-recs', async (req, res) => {
     );
 
     // Brands the user already owns (so we skip them in recs).
-    const ownedBrands = new Set(
-      userData.stamps.map((s) => normalizeBrand(s.brand).toLowerCase())
-    );
+    const seenBrands=await query<any>('SELECT DISTINCT brand FROM profile_items WHERE profile_id=$1 AND NOT pending_label',[userData.profile.id])
+    const ownedBrands=new Set(seenBrands.map(s=>normalizeBrand(s.brand).toLowerCase()));
 
     const fitPref = (userData.profile.fit_preference || 'standard') as 'trim' | 'standard' | 'relaxed';
 
