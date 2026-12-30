@@ -1,0 +1,122 @@
+// From web with Node 22.13+ and jsdom 31 available, run npm run build then node tests/outing.cjs.
+// No Railway credentials or external network required.
+const { JSDOM } = require('jsdom');
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+process.env.ZR_STAGING = '1';
+process.env.JWT_SECRET = randomUUID();
+const db = new (require('@electric-sql/pglite').PGlite)();
+const sql = require('../dist/src/db.js');
+sql.db.query = (q, args) => db.query(q, args);
+sql.db.connect = async () => ({ query: sql.db.query, release() {} });
+const app = require('../dist/src/index.js').makeApp();
+let server;
+const wait = async (pred, msg) => {
+  for (let i = 0; i < 140; i++) {
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  throw Error('Missing ' + msg);
+};
+let base, csv, popup;
+const windows = [];
+async function open(url) {
+  const w = new JSDOM(await (await fetch(url)).text(), {
+    url,
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+  }).window;
+  windows.push(w);
+  w.scrollTo = () => {};
+  w.open = (u) => (popup = u);
+  w.fetch = (u, o) => fetch(base + u, o);
+  w.URL.createObjectURL = (b) => {
+    csv = b;
+    return 'blob:test';
+  };
+  w.URL.revokeObjectURL = () => {};
+  w.HTMLAnchorElement.prototype.click = () => {};
+  const doc = w.document,
+    txt = () => doc.body.textContent,
+    btn = (s, i) =>
+      [...doc.querySelectorAll('button')].filter((b) => b.textContent.trim() === s && !b.disabled)[
+        i
+      ];
+  w.eval(fs.readFileSync('dist/club/app.js', 'utf8'));
+  const click = async (s, i = 0) => {
+    await wait(() => btn(s, i), s + ' on ' + txt().slice(-500));
+    btn(s, i).click();
+    await new Promise((r) => setTimeout(r, 160));
+  };
+  return { click, doc, w, txt };
+}
+(async () => {
+  for (let m of fs.readdirSync('migrations').sort())
+    await db.exec(fs.readFileSync('migrations/' + m, 'utf8'));
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  base = 'http://127.0.0.1:' + server.address().port;
+  const org = await open(base + '/club');
+  await org.click('Start five-golfer test');
+  await org.click('Invite players');
+  await org.click('All invitations');
+  let invitations = (await csv.text()).split('\r\n');
+  assert.equal(invitations.length, 6);
+  org.doc.querySelector('.close').click();
+  let golfer;
+  for (const [i, size] of ['S', 'M', 'M', 'L', 'XL'].entries()) {
+    await org.click('Open fitting', i);
+    assert(invitations[i + 1].includes(popup.split('&preview')[0]));
+    const t = await open(popup);
+    await t.click('I know my size');
+    if (i === 2) {
+      await t.click('Request a try-on instead');
+      await t.click('Change my selection');
+    }
+    await t.click(size);
+    await t.click('Confirm size ' + size);
+    await wait(() => t.txt().includes('Size ' + size + ' confirmed'), 'confirmation');
+    if (i === 0) golfer = t;
+    console.log('Confirmed', i, size);
+  }
+  await golfer.click('Create free account');
+  golfer.doc.querySelector('[name=email]').value = randomUUID() + '@example.test';
+  golfer.doc.querySelector('[name=password]').value = randomUUID();
+  await golfer.click('Create account');
+  await golfer.click('Save to My events');
+  await golfer.click('Build my Fit Passport');
+  assert(golfer.txt().includes('Blue Bell Charity Invitational'));
+  await wait(
+    () => org.doc.querySelectorAll('.stats strong')[4]?.textContent === '1',
+    'registration',
+  );
+  await org.click('Order settings');
+  await org.click('Lock order now');
+  await wait(() => org.txt().includes('Order closed'), 'Order closed: ' + org.txt().slice(-260));
+  await org.click('Order totals');
+  let rows = (await csv.text()).split('\r\n');
+  console.log(rows);
+  assert.deepEqual(
+    rows.slice(1).map((s) => s.split('","')[4]),
+    ['1', '2', '1', '1', '0'],
+  );
+  assert(rows[1].includes('Closed'));
+  await org.click('Roster CSV');
+  assert.equal((await csv.text()).split('\r\n').length, 6);
+  const end = await open(golfer.w.location.href);
+  await end.click('Just right');
+  await wait(() => org.txt().includes('Just right'), 'feedback');
+  console.log(
+    'PASS five golfers, links, try-on, account, saved outing, automatic updates, CSV, locking and feedback',
+  );
+})()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    windows.forEach((w) => w.close());
+    server?.close();
+    await db.close();
+  });

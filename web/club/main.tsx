@@ -1031,11 +1031,11 @@ export default function Page() {
         <div className="row">
           <h3>Confirmed pieces</h3>
           <div className="actions">
-            <button className="link" onClick={exportTotals}>
+            <button className="link" disabled={busy} onClick={exportTotals}>
               <Download />
               Order totals
             </button>
-            <button className="link" onClick={saveOrder}>
+            <button className="link" disabled={busy} onClick={saveOrder}>
               <Download />
               Roster CSV
             </button>
@@ -1242,9 +1242,11 @@ export default function Page() {
             />
             <p className="divide">Signed in as {email}</p>
             <div className="actions">
-              <a className="link" href="/wardrobe">
-                Full wardrobe
-              </a>
+              {!preview && (
+                <a className="link" href="/wardrobe">
+                  Full wardrobe
+                </a>
+              )}
               {administrator && <a href="/dashboard">Admin reports</a>}
             </div>
           </>
@@ -1260,6 +1262,30 @@ export default function Page() {
         />
         {auth && (
           <div className="divide zr-outings">
+            {favorites.length > 0 && (
+              <>
+                <h2>Shop my fit</h2>
+                <p>
+                  Search Google Shopping for the exact polos you rated as favorites. Only the style
+                  and size go into the search.
+                </p>
+                {favorites.map((x) => (
+                  <a
+                    key={x.product}
+                    className="link add"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={
+                      'https://www.google.com/search?tbm=shop&q=' +
+                      encodeURIComponent(x.product.replace(' · ', ' ') + ' polo size ' + x.size)
+                    }
+                  >
+                    {x.product} · {x.size} ↗
+                  </a>
+                ))}
+                <div className="divide" />
+              </>
+            )}
             <h2>My events</h2>
             {!outings.length && (
               <p>After you choose a size, save the outing from your confirmation screen.</p>
@@ -1465,9 +1491,8 @@ export default function Page() {
                 </div>
                 <button
                   className="btn"
-                  onClick={() =>
-                    act(() => dashboard(event, 'lock', { locked: event.locked ? 0 : 1 }))
-                  }
+                  disabled={busy}
+                  onClick={() => act(() => dashboard(event, 'lock', { locked: !event.locked }))}
                 >
                   {event.locked ? 'Remove manual lock' : 'Lock order now'}
                 </button>
