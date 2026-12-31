@@ -1,3 +1,4 @@
+import { people } from './people';
 import { favorite, summarize } from '../fit';
 import { preferenceSchema, reviewSchema } from '../fitValidation';
 import { Router } from 'express';
@@ -275,6 +276,7 @@ clubRouter.post('/', async (req, res) => {
       return res.json(summarize(result, sizes));
     }
     if (!user) return error(401, 'Please sign in again.');
+    if (typeof op === 'string' && op.startsWith('people')) return await people(op, b, user.id, res);
     if (op === 'bookmark') {
       const token = id.parse(b.token);
       if (z.boolean().parse(b.keep)) {

@@ -1,3 +1,4 @@
+import { People, QuickSizes } from './People';
 import { PreferenceCard, PreferenceFields, SavedPolo, AfterWear, ComparePanel } from './FitUI';
 import {
   favorite,
@@ -940,8 +941,8 @@ export default function Page() {
         />
       </label>
       <p>
-        Paste one name per line, optionally followed by a tab or | and a role. Each line creates a
-        separate invitation. Check duplicates before creating.
+        Paste one name per line, optionally followed by a tab or | and a role. Leave out emails and
+        phone numbers. Check the roster before creating the event.
       </p>
       {new Set(parsed.map((p) => p.player.toLowerCase())).size !== parsed.length && (
         <div className="notice">
@@ -976,8 +977,7 @@ export default function Page() {
       {tryOuting}
       <h2>Manage event apparel</h2>
       <p>
-        Create an account to set up an event, issue private player links and collect sizes before
-        embroidery.
+        Create an event, send one link through your club and download size totals before embroidery.
       </p>
       {login}
     </section>
@@ -987,7 +987,9 @@ export default function Page() {
     <section className="card main builder">
       {tryOuting}
       <h2>Plan your first event</h2>
-      <p>Choose a polo and paste your roster to create personal fitting links.</p>
+      <p>
+        Choose a polo, paste the registered names and share one link. No golfer email list needed.
+      </p>
       <button className="btn" onClick={() => N(true)}>
         <Plus />
         New event
@@ -1212,200 +1214,262 @@ export default function Page() {
     </>
   );
 
+  const [connection, connect] = useState(route.get('connect') || '');
+  const [people, showPeople] = useState(route.has('people') || route.has('connect'));
+  function sharingTab(enabled: boolean) {
+    if (!invited && !preview)
+      history.replaceState(null, '', enabled ? '/profile#people' : '/profile');
+    showPeople(enabled);
+    connect('');
+  }
   const pass = (
-    <div className="grid zr-pass">
-      <section className="card main">
-        <div className="zr-card">
-          <div className="row">
-            <span>ZERO RETURNS</span>
-            <Mark />
-          </div>
-          <h2>
-            {auth
-              ? prefs.shape
-                ? prefs.shape + ' fit'
-                : 'My golf wardrobe'
-              : 'Your fit, on file.'}
-          </h2>
-          <div className="zr-line">
+    <>
+      <div className="zt-tabs tabs">
+        <button aria-pressed={!people} onClick={() => sharingTab(false)}>
+          My sizes
+        </button>
+        <button aria-pressed={people} onClick={() => sharingTab(true)}>
+          People &amp; sharing
+        </button>
+      </div>
+      {people ? (
+        <div className="grid">
+          <section className="card main">
             {auth ? (
+              <People
+                api={api}
+                token={connection}
+                clear={() => sharingTab(true)}
+                items={favorites}
+              />
+            ) : (
               <>
-                <b>
-                  {favorites.length} {favorites.length === 1 ? 'favorite' : 'favorites'}
-                </b>
-                <span>{closet.length} polos</span>
-                <span>{outings.length} events</span>
+                <div className="eyebrow">
+                  {connection ? 'Private invitation' : 'People & sharing'}
+                </div>
+                <h2>{connection ? 'Open your invitation' : 'Save a Fit Passport'}</h2>
+                <p>
+                  {connection
+                    ? 'Sign in or create a free account to see who invited you and decide whether to connect. Signing in shares nothing.'
+                    : 'Request a Passport or share your favorites with someone you trust. Once approved, you can check their current sizes here whenever you shop.'}
+                </p>
+                {login}
+              </>
+            )}
+          </section>
+          <aside className="card main zt-snapshot">
+            {auth ? (
+              <SharePanel
+                items={favorites.map(({ product, size }) => ({ product, size }))}
+                api={api}
+              />
+            ) : (
+              <>
+                <h3>What stays private?</h3>
+                <p>
+                  Only approved people can see your live favorites. Your email, private fit notes
+                  and events stay with you.
+                </p>
+              </>
+            )}
+          </aside>
+        </div>
+      ) : (
+        <div className="grid zr-pass">
+          <section className="card main">
+            <div className="zr-card">
+              <div className="row">
+                <span>ZERO RETURNS</span>
+                <Mark />
+              </div>
+              <h2>
+                {auth
+                  ? prefs.shape
+                    ? prefs.shape + ' fit'
+                    : 'My golf wardrobe'
+                  : 'Your fit, on file.'}
+              </h2>
+              <div className="zr-line">
+                {auth ? (
+                  <>
+                    <b>
+                      {favorites.length} {favorites.length === 1 ? 'favorite' : 'favorites'}
+                    </b>
+                    <span>{closet.length} polos</span>
+                    <span>{outings.length} events</span>
+                  </>
+                ) : (
+                  'GOLF COLLECTION  /  FIT PASSPORT'
+                )}
+              </div>
+            </div>
+            {!auth ? (
+              <>
+                <h2>Start with a polo you own.</h2>
+                <p>
+                  Tell us the brand, cut and size, then rate how it feels. Compare your favorites
+                  with other styles or share a short list for gifts.
+                </p>
+                {login}
+                <a className="link add" href="/club#guide">
+                  See how it works
+                </a>
               </>
             ) : (
-              'GOLF COLLECTION  /  FIT PASSPORT'
+              <>
+                <PreferenceCard
+                  key={JSON.stringify(prefs)}
+                  prefs={prefs}
+                  busy={busy}
+                  save={(next) => act(() => passport(closet, consent, labels, next))}
+                />
+                <h2>My polos</h2>
+                {!!favorites.length && (
+                  <div className="zr-faves">
+                    <h3>My favorites</h3>
+                    <QuickSizes items={favorites} />
+                  </div>
+                )}
+                <p>
+                  Keep what you wear, even when the fit isn’t perfect. Only favorites count toward
+                  comparisons.
+                </p>
+                {closet.map((x) => (
+                  <SavedPolo
+                    key={x.product + '|' + x.size}
+                    item={x}
+                    items={closet}
+                    busy={busy}
+                    save={changeWardrobe}
+                  />
+                ))}
+                <PassportEditor
+                  items={closet}
+                  labels={labels}
+                  busy={busy}
+                  save={async (next, notes) => {
+                    let saved = false;
+                    await act(async () => {
+                      await passport(next, consent, notes);
+                      saved = true;
+                    });
+                    return saved;
+                  }}
+                />
+                {!!favorites.length && (
+                  <label className="check divide">
+                    <input
+                      type="checkbox"
+                      checked={consent}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const opt = e.target.checked;
+                        act(() => passport(closet, opt));
+                      }}
+                    />
+                    Include my favorites in group comparisons. I can turn this off anytime.
+                  </label>
+                )}
+                {consent && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={detailOptIn}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        act(() => passport(closet, true, labels, prefs, enabled));
+                      }}
+                    />
+                    Use my fit preferences and ratings in anonymous comparisons too. My individual
+                    notes stay private.
+                  </label>
+                )}
+                <button
+                  className="outline full"
+                  onClick={() => {
+                    sharingTab(true);
+                    window.scrollTo(0, 0);
+                  }}
+                >
+                  Request or share a Passport
+                </button>
+                <p className="divide">Signed in as {email}</p>
+                <div className="actions">
+                  {!preview && (
+                    <a className="link" href="/wardrobe">
+                      Full wardrobe
+                    </a>
+                  )}
+                  {administrator && <a href="/dashboard">Admin reports</a>}
+                </div>
+              </>
             )}
-          </div>
-        </div>
-        {!auth ? (
-          <>
-            <h2>Start with a polo you own.</h2>
-            <p>
-              Tell us the brand, cut and size, then rate how it feels. Compare your favorites with
-              other styles or share a short list for gifts.
-            </p>
-            {login}
-            <a className="link add" href="/club#guide">
-              See how it works
-            </a>
-          </>
-        ) : (
-          <>
-            <PreferenceCard
-              key={JSON.stringify(prefs)}
+          </section>
+          <aside className="card main">
+            <BookOpen className="big" />
+            <ComparePanel
+              key={JSON.stringify([prefs, closet])}
+              items={closet}
               prefs={prefs}
-              busy={busy}
-              save={(next) => act(() => passport(closet, consent, labels, next))}
+              compare={(target, items) => api('match', { target, items, preferences: prefs })}
             />
-            <h2>My polos</h2>
-            {!!favorites.length && (
-              <div className="zr-faves">
-                <h3>My favorites</h3>
-                {favorites.map((x) => (
-                  <div className="row" key={x.product}>
-                    <span>{x.product}</span>
-                    <b>{x.size}</b>
+            {auth && (
+              <div className="divide zr-outings">
+                {favorites.length > 0 && (
+                  <>
+                    <h2>Shop my fit</h2>
+                    <p>
+                      Search Google Shopping for the exact polos you rated as favorites. Only the
+                      style and size go into the search.
+                    </p>
+                    {favorites.map((x) => (
+                      <a
+                        key={x.product}
+                        className="link add"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href={
+                          'https://www.google.com/search?tbm=shop&q=' +
+                          encodeURIComponent(x.product.replace(' · ', ' ') + ' polo size ' + x.size)
+                        }
+                      >
+                        {x.product} · {x.size} ↗
+                      </a>
+                    ))}
+                    <div className="divide" />
+                  </>
+                )}
+                <h2>My events</h2>
+                {!outings.length && (
+                  <p>After you choose a size, save the outing from your confirmation screen.</p>
+                )}
+                {outings.map((o) => (
+                  <div key={o.token}>
+                    <b>{o.title}</b>
+                    <small>{o.product}</small>
+                    <span>
+                      {o.size || 'No size yet'} · {closed(o) ? 'Closed' : 'Due ' + fmt(o.deadline)}
+                    </span>
+                    <a
+                      className="link add"
+                      href={'/club#player=' + o.token + (preview ? '&preview' : '')}
+                    >
+                      Open fitting →
+                    </a>
                   </div>
                 ))}
               </div>
             )}
-            <p>
-              Keep what you wear, even when the fit isn’t perfect. Only favorites count toward
-              comparisons.
-            </p>
-            {closet.map((x) => (
-              <SavedPolo
-                key={x.product + '|' + x.size}
-                item={x}
-                items={closet}
-                busy={busy}
-                save={changeWardrobe}
-              />
-            ))}
-            <PassportEditor
-              items={closet}
-              labels={labels}
-              busy={busy}
-              save={async (next, notes) => {
-                let saved = false;
-                await act(async () => {
-                  await passport(next, consent, notes);
-                  saved = true;
-                });
-                return saved;
-              }}
-            />
-            {!!favorites.length && (
-              <label className="check divide">
-                <input
-                  type="checkbox"
-                  checked={consent}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const opt = e.target.checked;
-                    act(() => passport(closet, opt));
-                  }}
-                />
-                Include my favorites in group comparisons. I can turn this off anytime.
-              </label>
+            {invited && (
+              <button className="link add" onClick={() => navigate('fit')}>
+                Return to fitting
+              </button>
             )}
-            {consent && (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={detailOptIn}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const enabled = e.target.checked;
-                    act(() => passport(closet, true, labels, prefs, enabled));
-                  }}
-                />
-                Use my fit preferences and ratings in anonymous comparisons too. My individual notes
-                stay private.
-              </label>
-            )}
-            <SharePanel
-              items={favorites.map(({ product, size }) => ({ product, size }))}
-              api={api}
-            />
-            <p className="divide">Signed in as {email}</p>
-            <div className="actions">
-              {!preview && (
-                <a className="link" href="/wardrobe">
-                  Full wardrobe
-                </a>
-              )}
-              {administrator && <a href="/dashboard">Admin reports</a>}
-            </div>
-          </>
-        )}
-      </section>
-      <aside className="card main">
-        <BookOpen className="big" />
-        <ComparePanel
-          key={JSON.stringify([prefs, closet])}
-          items={closet}
-          prefs={prefs}
-          compare={(target, items) => api('match', { target, items, preferences: prefs })}
-        />
-        {auth && (
-          <div className="divide zr-outings">
-            {favorites.length > 0 && (
-              <>
-                <h2>Shop my fit</h2>
-                <p>
-                  Search Google Shopping for the exact polos you rated as favorites. Only the style
-                  and size go into the search.
-                </p>
-                {favorites.map((x) => (
-                  <a
-                    key={x.product}
-                    className="link add"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    href={
-                      'https://www.google.com/search?tbm=shop&q=' +
-                      encodeURIComponent(x.product.replace(' · ', ' ') + ' polo size ' + x.size)
-                    }
-                  >
-                    {x.product} · {x.size} ↗
-                  </a>
-                ))}
-                <div className="divide" />
-              </>
-            )}
-            <h2>My events</h2>
-            {!outings.length && (
-              <p>After you choose a size, save the outing from your confirmation screen.</p>
-            )}
-            {outings.map((o) => (
-              <div key={o.token}>
-                <b>{o.title}</b>
-                <small>{o.product}</small>
-                <span>
-                  {o.size || 'No size yet'} · {closed(o) ? 'Closed' : 'Due ' + fmt(o.deadline)}
-                </span>
-                <a
-                  className="link add"
-                  href={'/club#player=' + o.token + (preview ? '&preview' : '')}
-                >
-                  Open fitting →
-                </a>
-              </div>
-            ))}
-          </div>
-        )}
-        {invited && (
-          <button className="link add" onClick={() => navigate('fit')}>
-            Return to fitting
-          </button>
-        )}
-      </aside>
-    </div>
+          </aside>
+        </div>
+      )}
+    </>
   );
   if (!loaded)
     return (
@@ -1520,7 +1584,7 @@ export default function Page() {
                 <p>
                   {auth
                     ? 'Use the polos in your Fit Passport to help choose a size.'
-                    : 'Sign up for a free Fit Passport. Tell us about a polo you love and how you like it to fit so we can help you choose your size.'}
+                    : 'Continue as a guest or save your favorite polos in a free Fit Passport for next time.'}
                 </p>
                 <button className="btn full" disabled={busy || !fullName.trim()}>
                   {auth ? 'Find my fit' : 'Sign up & find my fit'}
@@ -1613,9 +1677,9 @@ export default function Page() {
                           copy(
                             'You’re invited to ' +
                               event.title +
-                              '! Enter your full name and sign up for a free Fit Passport to help choose your ' +
+                              '! Enter your registered name and choose your ' +
                               event.product.replace(' · ', ' ') +
-                              ' polo size. You can also continue as a guest. Please respond by ' +
+                              ' polo size. Continue as a guest or use a free Fit Passport for sizing help. Please respond by ' +
                               fmt(event.deadline) +
                               ' ET. ' +
                               url(),
@@ -1644,8 +1708,8 @@ export default function Page() {
                 )}
                 <h3 className="divide">Personal links</h3>
                 <p>
-                  For private edits or individual follow-up, send only the intended golfer’s row.
-                  Never distribute the full file.
+                  Use Missing only to see who still needs a reminder. Your club sends the reminder.
+                  For a private edit, send only that golfer’s row. Never distribute the full file.
                 </p>
                 <div className="actions">
                   <button className="btn" onClick={() => links(roster)}>

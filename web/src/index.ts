@@ -82,7 +82,7 @@ export function makeApp() {
   if (process.env.RAILWAY_ENVIRONMENT) app.set('trust proxy',1);
   app.get('/ready', async (_req,res) => {
     try {
-      await queryOne('SELECT b.uid,p.wear_review FROM club_bookmarks b CROSS JOIN profile_items p LIMIT 0');
+      await queryOne('SELECT b.uid,p.wear_review FROM club_bookmarks b CROSS JOIN profile_items p CROSS JOIN passport_people LIMIT 0');
       res.sendStatus(200);
     } catch { res.sendStatus(503); }
   });

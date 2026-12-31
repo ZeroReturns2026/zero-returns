@@ -116,3 +116,121 @@ header .publicbar {
     padding: 12px;
   }
 }
+
+.zt-tabs.tabs {
+  background: #fff;
+  padding: 6px;
+  box-shadow: 0 3px 13px #13312812;
+  border: 1px solid var(--line);
+  max-width: 490px;
+  margin-bottom: 18px;
+}
+.zt-tabs.tabs button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+}
+.zt-snapshot .sharebox.divide {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.zt-snapshot h3 {
+  margin-top: 0;
+}
+.zt-people,
+.zt-snapshot,
+.zt-entry {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.zt-people h3 {
+  margin-top: 28px;
+}
+.zt-people small,
+.zt-sizes small {
+  display: block;
+  margin: 5px 0;
+  color: #51675e;
+  line-height: 1.42;
+}
+.zt-entry {
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+.zt-entry .link,
+.zt-entry .btn,
+.zt-compose .actions,
+.zt-send .actions {
+  margin-top: 12px;
+}
+.zt-entry .actions {
+  gap: 18px;
+}
+.zt-person {
+  width: 100%;
+  min-height: 44px;
+  font-size: 1.08rem;
+  text-align: left;
+  flex-wrap: nowrap;
+}
+.zt-person[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.zt-compose,
+.zt-sizes {
+  background: #f1f5ef;
+  border-radius: 14px;
+  padding: clamp(13px, 2vw, 23px);
+  margin: 14px 0;
+}
+.zt-compose h3 {
+  margin-top: 0;
+}
+.zt-compose .zt-sizes,
+.zr-faves .zt-sizes {
+  padding: 0;
+  margin: 6px 0;
+}
+.zt-sizes > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+}
+.zt-sizes > div + div {
+  border-top: 1px solid #d5e1d7;
+}
+.zt-sizes strong {
+  display: grid;
+  place-items: center;
+  background: #104638;
+  color: #fff;
+  border-radius: 12px;
+  font-size: 20px;
+  min-width: 50px;
+  min-height: 46px;
+  padding: 6px;
+}
+.zt-entry summary {
+  cursor: pointer;
+  color: #124a3a;
+  font-weight: 600;
+}
+.zt-send {
+  margin-top: 12px;
+}
+.zt-send input {
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+}
+@media (max-width: 480px) {
+  .zt-tabs.tabs button {
+    font-size: 14px;
+  }
+  .zt-people .actions .btn,
+  .zt-people .actions .outline {
+    width: 100%;
+  }
+}

@@ -136,6 +136,44 @@ async function open(url) {
   console.log(
     'PASS five golfers, links, try-on, account, saved outing, automatic updates, CSV, locking and feedback',
   );
+  // Two independent sessions. A request by itself must never grant access.
+  async function signup(url) {
+    const t = await open(url);
+    t.w.confirm = () => true;
+    await t.click('Create free account');
+    t.doc.querySelector('[name=email]').value = randomUUID() + '@example.test';
+    t.doc.querySelector('[name=password]').value = randomUUID();
+    await t.click('Create account');
+    return t;
+  }
+  async function displayName(t, name) {
+    const field = () => t.doc.querySelector('[autocomplete=nickname]');
+    await wait(field, 'display name on ' + t.txt().slice(-420));
+    Object.getOwnPropertyDescriptor(t.w.HTMLInputElement.prototype, 'value').set.call(
+      field(),
+      name,
+    );
+    field().dispatchEvent(new t.w.Event('input', { bubbles: true }));
+  }
+  const viewer = await signup(base + '/profile#people');
+  await viewer.click('Request a Passport');
+  await displayName(viewer, 'Alex');
+  await viewer.click('Create request link');
+  const invitation = () => viewer.doc.querySelector('[aria-label="Private invitation link"]');
+  await wait(invitation, 'private link');
+  const owner = await signup(invitation().value);
+  await displayName(owner, 'Casey');
+  assert(owner.txt().includes('Alex would like'));
+  assert(!viewer.doc.querySelector('.zt-person'));
+  await owner.click('Allow live access');
+  const refresh = () => viewer.doc.querySelector('[aria-label="Refresh Passports"]').click();
+  refresh();
+  await viewer.click('Casey');
+  await wait(() => viewer.txt().includes('No current favorites.'), 'opened Passport');
+  await owner.click('Stop sharing');
+  refresh();
+  await wait(() => !viewer.doc.querySelector('.zt-person'), 'revoked Passport');
+  console.log('PASS request, signup, consent, saved Passport and revocation');
 })()
   .catch((e) => {
     console.error(e);

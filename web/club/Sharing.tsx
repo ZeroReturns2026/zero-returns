@@ -120,9 +120,9 @@ export function SharePanel({ items, api }: { items: Item[]; api: Api }) {
   }
   return (
     <div className="divide sharebox">
-      <h3>Share My Passport</h3>
+      <h3>30-day gift link</h3>
       <p>
-        Let someone choose the design for a gift or a souvenir.{' '}
+        Send a fixed selection to someone without an account. Future changes stay private.{' '}
         {items.length === 0 && 'Save a favorite to create a link.'}
       </p>
       {live && !editing && (
@@ -159,7 +159,7 @@ export function SharePanel({ items, api }: { items: Item[]; api: Api }) {
           {!!items.length && (
             <button className="outline" disabled={busy} onClick={start}>
               <Share2 />
-              {live ? 'Replace link' : 'Share My Passport'}
+              {live ? 'Replace link' : 'Choose favorites'}
             </button>
           )}
           {live && (
