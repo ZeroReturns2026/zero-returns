@@ -1,3 +1,4 @@
+import { PersonalDetails } from './PersonalDetails';
 import { People, QuickSizes } from './People';
 import { PreferenceCard, PreferenceFields, SavedPolo, AfterWear, ComparePanel } from './FitUI';
 import { favorite, orderFavorites, remember, describe, fitTip, type Preferences } from '../src/fit';
@@ -609,7 +610,7 @@ export default function Page() {
             </div>
           )}
           <ShirtFields
-            event
+            compact
             value={item}
             change={(v) => F(refs.map((r, j) => (i === j ? v : r)))}
           />
@@ -1304,38 +1305,12 @@ export default function Page() {
       ) : (
         <div className="grid zr-pass">
           <section className="card main">
-            <div className="zr-card">
-              <div className="row">
-                <span>ZERO RETURNS</span>
-                <Mark />
-              </div>
-              <h2>
-                {auth
-                  ? prefs.shape
-                    ? prefs.shape + ' fit'
-                    : 'My golf wardrobe'
-                  : 'Your fit, on file.'}
-              </h2>
-              <div className="zr-line">
-                {auth ? (
-                  <>
-                    <b>
-                      {favorites.length} {favorites.length === 1 ? 'favorite' : 'favorites'}
-                    </b>
-                    <span>{closet.length} polos</span>
-                    <span>{outings.length} events</span>
-                  </>
-                ) : (
-                  'GOLF COLLECTION  /  FIT PASSPORT'
-                )}
-              </div>
-            </div>
             {!auth ? (
               <>
                 <h2>Start with a polo you own.</h2>
                 <p>
-                  Tell us the brand, cut and size, then rate how it feels. Compare your favorites
-                  with other styles or share a short list for gifts.
+                  Enter a brand and size. Add the style or cut if you know it. Save a favorite,
+                  compare another polo or share your sizes for gifts.
                 </p>
                 {login}
                 <a className="link add" href="/club#guide">
@@ -1344,32 +1319,35 @@ export default function Page() {
               </>
             ) : (
               <>
-                <PreferenceCard
-                  key={JSON.stringify(prefs)}
-                  prefs={prefs}
-                  busy={busy}
-                  save={(next) => act(() => passport(closet, consent, labels, next))}
-                />
-                <h2>My polos</h2>
+                <div className="row zr-polo-title">
+                  <h2>My polos</h2>
+                  <span>{closet.length + labels.length} saved</span>
+                </div>
                 {!!favorites.length && (
                   <div className="zr-faves">
                     <h3>My favorites</h3>
                     <QuickSizes items={favorites} />
                   </div>
                 )}
-                <p>
-                  Keep what you wear, even when the fit isn’t perfect. Only favorites count toward
-                  comparisons.
-                </p>
-                {closet.map((x) => (
-                  <SavedPolo
-                    key={x.product + '|' + x.size}
-                    item={x}
-                    items={closet}
-                    busy={busy}
-                    save={changeWardrobe}
-                  />
-                ))}
+                {!closet.length && !labels.length && (
+                  <p>
+                    Start with the brand and size of a polo you love. Style and cut are optional.
+                  </p>
+                )}
+                {closet.length > 0 && (
+                  <details className="zr-extra zr-details">
+                    <summary>Manage polos and fit ratings ({closet.length})</summary>
+                    {closet.map((x) => (
+                      <SavedPolo
+                        key={x.product + '|' + x.size}
+                        item={x}
+                        items={closet}
+                        busy={busy}
+                        save={changeWardrobe}
+                      />
+                    ))}
+                  </details>
+                )}
                 <PassportEditor
                   items={closet}
                   labels={labels}
@@ -1381,6 +1359,28 @@ export default function Page() {
                       saved = true;
                     });
                     return saved;
+                  }}
+                />
+                <details className="zr-extra divide">
+                  <summary>
+                    Fit preferences (optional){prefs.shape ? ' · ' + prefs.shape : ''}
+                  </summary>
+                  <PreferenceCard
+                    key={JSON.stringify(prefs)}
+                    prefs={prefs}
+                    busy={busy}
+                    save={(next) => act(() => passport(closet, consent, labels, next))}
+                  />
+                </details>
+                <PersonalDetails
+                  api={api}
+                  remove={async (id) => {
+                    const response = await fetch('/api/profiles/items/' + id, {
+                      method: 'DELETE',
+                      headers: { Authorization: 'Bearer ' + session.getItem(sessionKey) },
+                    });
+                    if (!response.ok) throw Error('Couldn’t remove this item. Please try again.');
+                    await account();
                   }}
                 />
                 {!!favorites.length && (
@@ -1423,24 +1423,38 @@ export default function Page() {
                 </button>
                 <p className="divide">Signed in as {email}</p>
                 <div className="actions">
-                  {!preview && (
-                    <a className="link" href="/wardrobe">
-                      Full wardrobe
-                    </a>
-                  )}
                   {administrator && <a href="/dashboard">Admin reports</a>}
                 </div>
               </>
             )}
           </section>
           <aside className="card main">
+            {invited && (
+              <button className="link zr-return" onClick={() => navigate('fit')}>
+                ← Return to fitting
+              </button>
+            )}
             <BookOpen className="big" />
-            <ComparePanel
-              key={JSON.stringify([prefs, closet])}
-              items={closet}
-              prefs={prefs}
-              compare={(target, items) => api('match', { target, items, preferences: prefs })}
-            />
+            {auth ? (
+              <ComparePanel
+                key={JSON.stringify([prefs, closet, labels])}
+                items={closet}
+                prefs={prefs}
+                labels={personalLabels}
+                compare={(target, labels) =>
+                  api('eventFit', { target, labels, preferences: prefs, context: 'passport' })
+                }
+              />
+            ) : (
+              <>
+                <h2>What stays private?</h2>
+                <p>
+                  Your club sees the event size you submit. Your saved shirts, measurements and
+                  personal notes stay in your Passport.
+                </p>
+                <p>You choose who can see your favorites.</p>
+              </>
+            )}
             {auth && (
               <div className="divide zr-outings">
                 {favorites.length > 0 && (
@@ -1487,11 +1501,6 @@ export default function Page() {
                   </div>
                 ))}
               </div>
-            )}
-            {invited && (
-              <button className="link add" onClick={() => navigate('fit')}>
-                Return to fitting
-              </button>
             )}
           </aside>
         </div>

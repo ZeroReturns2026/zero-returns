@@ -146,10 +146,8 @@ export function makeApp() {
   // Serve static assets (logos, etc.)
   app.get(['/assets/logo-dark.jpg','/assets/logo-light.jpg'],(req,res)=>res.sendFile(path.resolve(__dirname,path.basename(req.path))));
 
-  // Serve the standalone profile app
-  app.get('/wardrobe', (_req, res) => {
-    res.sendFile(path.resolve(__dirname, 'profile-app.html'));
-  });
+  // Older bookmarks share the same Passport, session and wardrobe as the event app.
+  app.get('/wardrobe', (_req, res) => res.redirect(302, '/profile'));
 
   // Shopify webhooks (raw body for HMAC verification)
   app.use('/webhooks', webhookRouter);

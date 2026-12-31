@@ -24,14 +24,14 @@ type Props = {
   change: (v: Label) => void;
   history?: Label[];
   references?: Reference[];
-  event?: boolean;
+  compact?: boolean;
 };
 export function ShirtFields({
   value,
   change,
   history = [],
   references = [],
-  event = false,
+  compact = false,
 }: Props) {
   const [active, focus] = useState<keyof Label | null>(null);
   const { brand, style, cut, size } = value;
@@ -151,15 +151,15 @@ export function ShirtFields({
           (!!brand && brands.length > 0 && brands[0] !== name)) &&
           choices(
             'Brand suggestions',
-            event ? brands.slice(0, 6) : brands,
+            compact ? brands.slice(0, 6) : brands,
             (b) => {
               change({ ...value, brand: b });
-              focus(event ? 'size' : 'style');
+              focus(compact ? 'size' : 'style');
             },
             brand,
           )}
       </div>
-      {!event && details}
+      {!compact && details}
       <div className="zr-field">
         {fields('size', 'Size on the tag', 'Type any size or choose below', 24)}
         {sizeHint && (
@@ -183,7 +183,7 @@ export function ShirtFields({
           tagSize(size),
         )}
       </div>
-      {event && (
+      {compact && (
         <details className="zr-extra">
           <summary>
             Style and cut (optional)
@@ -198,7 +198,7 @@ export function ShirtFields({
             ? result.product + ' · ' + result.size
             : refMatch
               ? refMatch.brand + ' · ' + refMatch.line + ' · ' + tagSize(size)
-              : event
+              : compact
                 ? [name, style, cut, tagSize(size)].filter(Boolean).join(' · ')
                 : 'You can save this polo privately with just the details you know.'}
         </div>
@@ -246,8 +246,8 @@ export function PassportEditor({
         <>
           <h3>Private polos</h3>
           <p>
-            Only you can see these polos. You can use favorites in event fittings. Add the full
-            label to include a polo in shared comparisons.
+            Only you can see these polos. Favorites help you choose a size. Add the full label to
+            include them in shared comparisons.
           </p>
           {labels.map((l, i) => (
             <div className="zr-pending" key={i}>
@@ -265,7 +265,7 @@ export function PassportEditor({
                 disabled={busy || index >= 0}
                 onClick={() => {
                   edit(l);
-                  rate(l.review ?? {});
+                  rate(l.review ?? { again: 'Yes' });
                   select(i);
                 }}
               >
@@ -290,11 +290,29 @@ export function PassportEditor({
         </>
       )}
       <h3>{index >= 0 ? 'Check the label' : 'Add a polo'}</h3>
-      <fieldset disabled={busy}>
-        <ShirtFields value={entry} change={edit} history={labels} />
+      <fieldset className="zr-entry" disabled={busy}>
+        <ShirtFields compact value={entry} change={edit} history={labels} />
         {entry.brand.trim() && entry.size.trim() && !duplicate && (
           <>
-            <ReviewFields value={review} change={rate} matched={!!match} />
+            <div className="zr-fast-rating">
+              <button
+                className="outline"
+                type="button"
+                aria-pressed={review.again === 'Yes'}
+                onClick={() => {
+                  const next = { ...review };
+                  if (next.again === 'Yes') delete next.again;
+                  else next.again = 'Yes';
+                  rate(next);
+                }}
+              >
+                I’d wear this size again
+              </button>
+              <details className="zr-extra">
+                <summary>Fit notes (optional)</summary>
+                <ReviewFields value={review} change={rate} matched={!!match} />
+              </details>
+            </div>
             {already && <p>Replacing this size also replaces its fit notes.</p>}
           </>
         )}

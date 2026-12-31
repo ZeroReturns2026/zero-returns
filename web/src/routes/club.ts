@@ -271,6 +271,7 @@ clubRouter.post('/', async (req, res) => {
           product.parse(b.target),
           input,
           preferenceSchema.parse(b.preferences ?? {}),
+          z.enum(['passport', 'event']).default('event').parse(b.context),
         ),
       );
     }
@@ -285,6 +286,46 @@ clubRouter.post('/', async (req, res) => {
     }
     if (!user) return error(401, 'Please sign in again.');
     if (typeof op === 'string' && op.startsWith('people')) return await people(op, b, user.id, res);
+    // Only load account details on demand. Keep measurements out of event and share payloads.
+    if (op === 'personalDetails') {
+      const profile = await queryOne(
+        'SELECT first_name, last_name, height, weight, build_type, chest_measurement FROM shopper_profiles WHERE id=$1',
+        [user.profile_id],
+      );
+      const earlier = await query(
+        'SELECT id,brand,product_name,size_label,fit_rating,wear_review FROM profile_items WHERE profile_id=$1 AND NOT club_favorite ORDER BY id DESC',
+        [user.profile_id],
+      );
+      return res.json({ profile, earlier });
+    }
+    if (op === 'editDetails') {
+      const measurement = optionalText.max(32);
+      const d = z
+        .object({
+          first_name: optionalText,
+          last_name: optionalText,
+          height: measurement,
+          weight: measurement,
+          build_type: measurement,
+          chest_measurement: measurement,
+        })
+        .strict()
+        .parse(b.details);
+      await query(
+        `UPDATE shopper_profiles SET first_name=$1,last_name=$2,height=$3,weight=$4,
+            build_type=$5,chest_measurement=$6,updated_at=now() WHERE id=$7`,
+        [
+          d.first_name,
+          d.last_name,
+          d.height,
+          d.weight,
+          d.build_type,
+          d.chest_measurement,
+          user.profile_id,
+        ],
+      );
+      return res.json({ ok: true });
+    }
     if (op === 'bookmark') {
       const token = id.parse(b.token);
       if (z.boolean().parse(b.keep)) {

@@ -4,34 +4,77 @@ import { exactBrand, identify, products, sizes, tagSize, type Label } from '../s
 
 type Filter = { products: string[]; size: string };
 
-// Each filter must be satisfied by a confirmed favorite. Broadening a filter
-// never adds unverified labels to the voting pool or drops fit preferences.
+// Evaluate overlap in a single snapshot. A person contributes once per group,
+// even when several shirts match. The caller never receives individual records.
+type Pool = Group & { tier: number };
+async function pools(
+  uid: number,
+  target: string,
+  exact: Filter[],
+  brands: Filter[],
+  pref: Preferences,
+) {
+  if (!exact.length && !brands.length) return [];
+  const result = await query<Pool>(
+    `WITH favorites AS (
+       SELECT u.id, i.brand || ' · ' || i.product_name AS product, i.size_label AS size,
+         c.detail_opt_in AS detailed, s.polo_preferences AS prefs, i.wear_review AS notes
+       FROM club_passports c JOIN auth_users u ON c.uid=u.id JOIN profile_items i ON i.profile_id=u.profile_id
+       JOIN shopper_profiles s ON s.id=i.profile_id
+       WHERE c.consent AND NOT i.pending_label AND i.club_favorite AND i.fit_rating='perfect' AND u.id<>$1
+     ), refs AS (
+       SELECT * FROM jsonb_to_recordset($3::jsonb) AS r(products jsonb,size text,precise boolean)
+     ), overlap AS (
+       SELECT f.id, f.size, f.detailed AND f.notes->>'again'='Yes' AS repeat_vote,
+         ($4::text IS NULL OR (f.detailed AND f.prefs->>'shape'=$4))
+           AND ($5::text IS NULL OR (f.detailed AND f.notes->>($5::text)='right')) AS preferred,
+         count(*) FILTER (WHERE r.precise AND r.hit) AS exact_hits,
+         count(*) FILTER (WHERE NOT r.precise AND r.hit) AS brand_hits
+       FROM favorites f CROSS JOIN LATERAL (
+         SELECT ref.precise, EXISTS (
+           SELECT 1 FROM favorites m WHERE m.id=f.id AND ref.products ? m.product AND m.size=ref.size
+         ) AS hit FROM refs ref
+       ) r
+       WHERE f.product=$2 GROUP BY f.id, f.size, f.detailed, f.notes, f.prefs
+     )
+     SELECT tier::int, size, count(DISTINCT id)::int AS n,
+       count(DISTINCT id) FILTER (WHERE repeat_vote)::int AS repeat
+     FROM overlap CROSS JOIN generate_series(0,7) AS levels(tier)
+     WHERE (tier>=4 OR preferred) AND CASE tier%4
+       WHEN 0 THEN exact_hits>0 AND exact_hits=$6
+       WHEN 1 THEN exact_hits>0
+       WHEN 2 THEN brand_hits>0 AND brand_hits=$7
+       ELSE brand_hits>0 OR exact_hits>0 END
+     GROUP BY tier,size`,
+    [
+      uid,
+      target,
+      JSON.stringify([
+        ...exact.map((r) => ({ ...r, precise: true })),
+        ...brands.map((r) => ({ ...r, precise: false })),
+      ]),
+      pref.shape ?? null,
+      pref.area ?? null,
+      exact.length,
+      brands.length,
+    ],
+  );
+  return Array.from({ length: 8 }, (_, n) =>
+    summarize(
+      result.filter((r) => r.tier === n),
+      sizes,
+    ),
+  );
+}
+
+// Gift links use the original strict comparison, including the preference filters.
 export async function compareFavorites(
   uid: number,
   target: string,
   filters: Filter[],
   pref: Preferences,
 ) {
-  if (!filters.length) return summarize([], sizes);
-  const result = await query<Group>(
-    `WITH favorites AS (
-        SELECT u.id, i.brand || ' · ' || i.product_name AS product, i.size_label AS size,
-          c.detail_opt_in AS detailed, s.polo_preferences AS prefs,i.wear_review AS notes
-        FROM club_passports c JOIN auth_users u ON c.uid=u.id JOIN profile_items i ON i.profile_id=u.profile_id
-          JOIN shopper_profiles s ON s.id=i.profile_id
-        WHERE c.consent AND NOT i.pending_label AND i.club_favorite AND i.fit_rating='perfect' AND u.id<>$1
-        ) SELECT f.size,COUNT(DISTINCT f.id)::int AS n,
-        COUNT(DISTINCT f.id) FILTER (WHERE f.detailed AND f.notes->>'again'='Yes')::int AS repeat
-        FROM favorites f WHERE f.product=$2
-        AND ($4::text IS NULL OR (f.detailed AND f.prefs->>'shape'=$4))
-        AND ($5::text IS NULL OR (f.detailed AND f.notes->>($5::text)='right'))
-        AND NOT EXISTS(
-          SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS r(products jsonb,size text) WHERE NOT EXISTS(
-          SELECT 1 FROM favorites m WHERE m.id=f.id AND r.products ? m.product AND m.size=r.size))
-        GROUP BY f.size`,
-    [uid, target, JSON.stringify(filters), pref.shape ?? null, pref.area ?? null],
-  );
-  return summarize(result, sizes);
+  return (await pools(uid, target, filters, [], pref))[0] ?? summarize([], sizes);
 }
 
 export type FitResult = { selection: string | null; title: string; reason: string };
@@ -41,7 +84,9 @@ export async function eventFit(
   target: string,
   labels: Label[],
   pref: Preferences,
+  context: 'passport' | 'event' = 'event',
 ): Promise<FitResult> {
+  const inEvent = context === 'event';
   const [brand, line] = target.split(' · ');
   const refs = labels.map((l) => ({
     brand: exactBrand(l.brand),
@@ -70,23 +115,24 @@ export async function eventFit(
       if (candidates.length) partial.push({ products: candidates, size: r.size });
     }
   }
-  // Broaden an undersized comparison only. Never shop for a different result
-  // when a sufficiently large set of style matches disagrees.
-  let group = await compareFavorites(uid, target, exact, pref);
-  const broad =
-    !group.total &&
-    partial.length > 0 &&
-    (partial.some((r) => r.products.length > 1) || !exact.length || partial.length > exact.length);
-  if (broad) group = await compareFavorites(uid, target, partial, pref);
+  const candidates = await pools(uid, target, exact, partial, pref);
+  // Stop at the first sufficiently large group, even if its votes are split.
+  const tier = candidates.findIndex((g) => g.total > 0);
+  const group = candidates[tier] ?? summarize([], sizes);
+  const relaxed = tier >= 4;
+  const explanation = [
+    'We used your identified polo styles. ',
+    'These golfers matched at least one of your polo styles and sizes. ',
+    'We compared brand and size across styles. ',
+    'These golfers matched at least one of your brand and size pairs. ',
+  ][tier % 4];
+  const resultText = group.pick
+    ? explanation +
+      (relaxed ? 'This wider comparison leaves out fit preferences. ' : '') +
+      matchText(group, relaxed ? {} : pref)
+    : '';
   if (group.pick && (!same.length || sameSize === group.pick)) {
-    const source = broad
-      ? 'We compared brand and size across styles. '
-      : 'We used your identified polo styles. ';
-    return {
-      selection: group.pick,
-      title: 'Suggested size · ' + group.pick,
-      reason: source + matchText(group, pref),
-    };
+    return { selection: group.pick, title: 'Suggested size · ' + group.pick, reason: resultText };
   }
   if (sameSize && !group.pick) {
     return {
@@ -99,21 +145,15 @@ export async function eventFit(
         brand +
         '. The ' +
         line +
-        ' may have a different cut. Confirm your choice or request a try-on.',
+        ' may have a different cut.' +
+        (inEvent ? ' Confirm your choice or request a try-on.' : ''),
     };
   }
   if (group.pick && sameSize) {
     return {
       selection: null,
       title: 'Compare ' + sameSize + ' and ' + group.pick,
-      reason:
-        'You wear ' +
-        sameSize +
-        ' in ' +
-        brand +
-        '. ' +
-        matchText(group, pref) +
-        ' Choose the fit you prefer or request a try-on.',
+      reason: 'You wear ' + sameSize + ' in ' + brand + '. ' + resultText + ' Try both if you can.',
     };
   }
   const usual = unique(refs.map((r) => r.size));
@@ -122,21 +162,28 @@ export async function eventFit(
       selection: usual[0],
       title: 'Your usual size · ' + usual[0],
       reason:
-        'This is the size you entered. We have limited fit data for this comparison, so the event polo may fit differently.',
+        'This is the size you entered. We have limited fit data for this comparison, so this polo may fit differently.',
     };
   }
   const options = same.length ? same : usual;
   const available = options.filter((s) => sizes.includes(s));
   return {
     selection: null,
-    title: 'Choose your event size',
+    title:
+      available.length > 1
+        ? 'Compare ' + new Intl.ListFormat('en-US').format(available)
+        : inEvent
+          ? 'Choose your event size'
+          : 'Check the fit',
     reason:
       available.length > 1
-        ? 'Your favorites include ' +
-          new Intl.ListFormat('en-US').format(available) +
-          '. Pick the size you prefer or request a try-on.'
+        ? 'Your favorites span these sizes. There isn’t enough agreement to recommend one.' +
+          (inEvent ? ' Choose your size or request a try-on.' : ' Try both sizes if possible.')
         : !available.length
-          ? 'Your tag size isn’t offered for this event. Request a try-on or choose an available size.'
-          : 'Sizes vary across these polos. Pick your preferred size or request a try-on.',
+          ? 'Your tag size is outside the listed range.' +
+            (inEvent
+              ? ' Request a try-on or choose an available size.'
+              : ' Check with the shop for this style.')
+          : 'Sizes vary across these polos. A try-on can help you decide.',
   };
 }

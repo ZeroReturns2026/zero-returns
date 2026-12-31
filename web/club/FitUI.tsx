@@ -10,14 +10,13 @@ import {
   fitTip,
   favorite,
   orderFavorites,
-  matchText,
   remember,
   hasReview,
-  type Match,
   type Review,
   type Preferences,
 } from '../src/fit';
-import { products, type Item } from '../src/shirt';
+import { cleanLabel, exactBrand, labelFor, products, type Item, type Label } from '../src/shirt';
+import type { FitResult } from '../src/services/eventFit';
 
 type Opt = { value: string; label: string };
 function Choices({
@@ -98,9 +97,7 @@ export function ReviewFields({
         ))}
       </details>
       <div role="status" className="zr-explain">
-        {matched
-          ? fitTip(value)
-          : 'We’ll keep these notes with the label until you confirm a match.'}
+        {matched ? fitTip(value) : 'Your fit notes stay with this private polo.'}
       </div>
     </div>
   );
@@ -297,19 +294,25 @@ export function ComparePanel({
   items,
   prefs,
   compare,
-  demo = false,
+  labels,
 }: {
   items: Item[];
   prefs: Preferences;
-  compare: (target: string, refs: Item[]) => Promise<Match>;
-  demo?: boolean;
+  compare: (target: string, refs: Label[]) => Promise<FitResult>;
+  labels: Label[];
 }) {
   const [target, setTarget] = useState(''),
-    [result, show] = useState<Match | null>(null),
+    [result, show] = useState<FitResult | null>(null),
     [busy, set] = useState(false),
     [message, alert] = useState('');
-  const refs = orderFavorites(items, prefs)
-    .filter((i) => i.product !== target)
+  const brand = target.split(' · ')[0];
+  const refs = [
+    ...orderFavorites(items, prefs)
+      .filter((i) => i.product !== target)
+      .map(labelFor),
+    ...labels.map(cleanLabel),
+  ]
+    .sort((a, b) => Number(exactBrand(b.brand) === brand) - Number(exactBrand(a.brand) === brand))
     .slice(0, 3);
   const own = items.find((i) => i.product === target);
   return (
@@ -318,7 +321,7 @@ export function ComparePanel({
       <p>
         {refs.length
           ? 'Compare up to three of your favorite polos.'
-          : 'Rate a polo you love to compare it with other styles.'}
+          : 'Select “I’d wear this size again” when saving a favorite to compare other polos.'}
       </p>
       <label className="zr-priority">
         Shopping for
@@ -353,12 +356,7 @@ export function ComparePanel({
             alert('');
             show(null);
             try {
-              show(
-                await compare(
-                  target,
-                  refs.map(({ product, size }) => ({ product, size })),
-                ),
-              );
+              show(await compare(target, refs));
             } catch {
               alert('Couldn’t check this polo. Please try again.');
             } finally {
@@ -372,9 +370,8 @@ export function ComparePanel({
       <div role="status">
         {result && (
           <div className="zr-advice">
-            <b>{result.pick ? 'Suggested size · ' + result.pick : 'No clear match yet'}</b>
-            <div>{matchText(result, prefs, demo)}</div>
-            {demo && <small>Illustrative comparison using simulated data.</small>}
+            <b>{result.title}</b>
+            <div>{result.reason}</div>
           </div>
         )}
         {message}

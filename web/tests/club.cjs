@@ -302,7 +302,29 @@ test('Club release rehearsal', async (t) => {
   assert.match((await fitEvent([otherMillar])).reason, /across styles/);
   assert.equal((await fitEvent(broadRef)).selection, 'L');
   assert.match((await fitEvent(broadRef, golfer.token)).title, /usual size/);
-  assert.match((await fitEvent(broadRef, null, { shape: 'Relaxed' })).title, /usual size/);
+  assert.match(
+    (await fitEvent(broadRef, null, { shape: 'Relaxed' })).reason,
+    /leaves out fit preferences/,
+  );
+  const another = { brand: 'FootJoy', style: 'Performance', cut: 'Traditional', size: 'L' };
+  const partial = await fitEvent([millar, another], null, { shape: 'Classic', area: 'chest' });
+  assert.equal(partial.selection, 'L');
+  assert.match(partial.reason, /at least one/);
+  assert.match(partial.reason, /10 of 10/);
+  assert(!partial.reason.includes('rated the chest'));
+  assert.doesNotMatch((await fitEvent([millar, another], golfer.token)).reason, /golfers/);
+  // Split the same 10 people across two different references without changing their votes.
+  await db.query(
+    "UPDATE profile_items SET brand='FootJoy',product_name='Performance Traditional',size_label='L' WHERE brand='Peter Millar' AND club_favorite AND profile_id IN (SELECT id FROM shopper_profiles WHERE email LIKE 'fixture%@example.test' ORDER BY id LIMIT 5)",
+  );
+  const split = await fitEvent([millar, another]);
+  assert.equal(split.selection, 'L');
+  assert.match(split.reason, /10 of 10/);
+  assert.equal((await fitEvent([millar, another], golfer.token)).selection, null);
+  await db.query(
+    "UPDATE profile_items SET brand='Peter Millar',product_name='Summer Comfort Classic',size_label='M' WHERE brand='FootJoy' AND club_favorite AND profile_id IN (SELECT id FROM shopper_profiles WHERE email LIKE 'fixture%@example.test')",
+  );
+
   assert.equal((await fitEvent([millar, { ...tailored, size: 'M' }])).selection, null);
   assert.equal((await club('match', query)).pick, 'L');
   assert.equal((await club('match', query, golfer.token)).pick, null);
@@ -341,10 +363,20 @@ test('Club release rehearsal', async (t) => {
 
   await http.get('/club/wardrobe.js').expect(200);
   await http.get('/club/shirt.css').expect(200);
-  await http
-    .get('/wardrobe')
-    .expect(200)
-    .expect(/shirtFields/);
+  for (const url of ['/wardrobe', '/wardrobe/'])
+    await http.get(url).expect(302).expect('Location', '/profile');
+  await club('personalDetails', {}, null, 401);
+  const stored = await club('personalDetails', {}, golfer.token);
+  assert(stored.earlier.some((i) => i.product_name === 'Hoodie'));
+  const details = { ...stored.profile, first_name: 'Test', height: "6'1", chest_measurement: '42' };
+  await club('editDetails', { details }, null, 401);
+  await club('editDetails', { details: { ...details, profile_id: profile } }, owner.token, 400);
+  await club('editDetails', { details }, golfer.token);
+  assert.equal((await club('personalDetails', {}, golfer.token)).profile.height, "6'1");
+  assert.equal((await club('personalDetails', {}, owner.token)).profile.height, '');
+  assert.deepEqual((await club('personalDetails', {}, golfer.token)).earlier, stored.earlier);
+  assert(!('profile' in (await club('init', {}, golfer.token))));
+
   const saveProfile = (items) =>
     authorize(http.post('/api/profiles'), owner.token)
       .send({ email: owner.user.email, items })

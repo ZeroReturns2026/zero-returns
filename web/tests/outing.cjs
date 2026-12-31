@@ -185,6 +185,41 @@ async function open(url) {
     );
     field().dispatchEvent(new t.w.Event('input', { bubbles: true }));
   }
+  const passport = await signup(base + '/wardrobe');
+  await wait(() => passport.txt().includes('Add a polo'), 'modern Passport');
+  assert(!passport.txt().includes('Coming soon'));
+  assert(!passport.doc.querySelector('a[href="/wardrobe"]'));
+  assert.equal(passport.doc.querySelectorAll('.zr-shirt input').length, 4);
+  assert(!passport.doc.querySelector('.zr-shirt details').open);
+  function fillPolo(i, text) {
+    const input = passport.doc.querySelectorAll('.zr-shirt input')[i];
+    Object.getOwnPropertyDescriptor(passport.w.HTMLInputElement.prototype, 'value').set.call(
+      input,
+      text,
+    );
+    input.dispatchEvent(new passport.w.Event('input', { bubbles: true }));
+  }
+  fillPolo(0, 'Holderness & Bourne');
+  fillPolo(1, 'L');
+  await passport.click('I’d wear this size again');
+  await passport.click('Save privately');
+  await wait(() => passport.txt().includes('Private polos'), 'private polo saved');
+  const pick = passport.doc.querySelector('.zr-compare select');
+  pick.value = 'Holderness & Bourne · Signature';
+  pick.dispatchEvent(new passport.w.Event('change', { bubbles: true }));
+  await passport.click('Compare fit');
+  await wait(
+    () => passport.txt().includes('Starting size · L'),
+    'same sizing across Passport and outings',
+  );
+  assert(!passport.txt().includes('No clear match yet'));
+  passport.doc.querySelector('.zr-personal summary').click();
+  await wait(() => passport.doc.querySelector('input[name=height]'), 'optional details');
+  passport.doc.querySelector('input[name=height]').value = "5'11";
+  await passport.click('Save details');
+  await wait(() => passport.txt().includes('Personal details saved.'), 'details saved inline');
+  assert(passport.txt().includes('Holderness & Bourne · L'));
+  console.log('PASS old bookmark, private favorites, optional details and Passport fit');
   const viewer = await signup(base + '/profile#people');
   await viewer.click('Request a Passport');
   await displayName(viewer, 'Alex');
