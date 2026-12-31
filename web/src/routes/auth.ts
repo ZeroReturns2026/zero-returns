@@ -38,6 +38,7 @@ authRouter.post('/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(password,12);
     const invitation=typeof req.body.invitation==='string' && /^[0-9a-f-]{36}$/i.test(req.body.invitation)?req.body.invitation:null;
     // Never attach an unverified registration to a pre-existing profile.
+    const shared=typeof req.body.sharedEvent==='string' ? req.body.sharedEvent:null;
     const user=await queryOne<AuthUser & {first_name:string,last_name:string}>(`
       WITH profile AS (
         INSERT INTO shopper_profiles(email,first_name,last_name,fit_preference)
@@ -47,9 +48,11 @@ authRouter.post('/register', async (req, res) => {
         SELECT $1,$4,id FROM profile RETURNING id,email,profile_id
       ), attributed AS (
         INSERT INTO club_passports(uid,source)
-        SELECT a.id,p.event FROM account a JOIN club_players p ON p.token::text=$5 RETURNING uid
+        SELECT a.id,e.id FROM account a CROSS JOIN club_events e
+        WHERE e.id= (SELECT event FROM club_players WHERE token::text=$5)
+          OR ($5 IS NULL AND e.id::text=$6) RETURNING uid
       ) SELECT account.*,profile.first_name,profile.last_name FROM account CROSS JOIN profile`,
-      [normalEmail,String(firstName||'').slice(0,90),String(lastName||'').slice(0,90),passwordHash,invitation]);
+      [normalEmail,String(firstName||'').slice(0,90),String(lastName||'').slice(0,90),passwordHash,invitation,shared]);
     if(!user)return res.status(409).json({error:'This address already has a profile. Sign in or contact the organizer for help.'});
     const profile={id:user.profile_id,email:user.email,first_name:user.first_name,last_name:user.last_name,height:'',weight:'',build_type:'',chest_measurement:'',fit_preference:'standard',polo_preferences:{area:'',shape:''}};
     // Generate JWT

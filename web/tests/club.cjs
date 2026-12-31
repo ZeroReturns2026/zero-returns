@@ -113,6 +113,45 @@ test('Club release rehearsal', async (t) => {
     })),
   };
   await club('create', form, null, 401);
+  const common = await club(
+    'create',
+    {
+      ...form,
+      roster: ['Riley Jones', 'Sam Patel', 'Sam  Patel'].map((player) => ({
+        player,
+        role: 'Guest',
+      })),
+    },
+    owner.token,
+  );
+  const entry = { id: common.id };
+  const post = (name, size, status = 200) =>
+    club('submitName', { ...entry, name, size }, null, status);
+  const load = () => club('roster', entry, owner.token);
+  for (const name of ['  RILEY    jones ', 'Riley Jones', 'Unknown Golfer', 'Sam Patel']) {
+    assert.deepEqual(await post(name, 'M'), { received: true });
+  }
+  await post('Riley Jones', 'XL');
+  const check = await load();
+  assert.equal(check.players[0].size, 'M');
+  assert.equal(check.players[0].by_name, true);
+  assert.equal(check.players[1].size, null);
+  assert.equal(check.review.length, 3);
+  const request = { ...entry, ticket: check.review[2].id, num: 0, rev: check.players[0].rev };
+  await club('resolveName', request, null, 401);
+  await club('resolveName', { ...request, rev: 0 }, owner.token, 409);
+  const handled = await club('resolveName', request, owner.token);
+  assert.equal(handled.players[0].size, 'XL');
+  assert.equal(handled.review.length, 2);
+  await club('lock', { ...entry, locked: true }, owner.token);
+  await post('Riley Jones', 'S', 409);
+  await club('resolveName', { ...request, ticket: check.review[0].id, rev: 2 }, owner.token, 409);
+  await club('resolveName', { ...entry, dismiss: true, ticket: check.review[0].id }, owner.token);
+  assert.equal((await load()).review.length, 1);
+  const registered = await register({ ...creds('shared'), sharedEvent: common.id });
+  assert.equal((await load()).saves, 1);
+  assert.equal((await club('init', {}, registered.token)).outings.length, 0);
+  await club('resolveName', request, registered.token, 403);
   const first = await club('create', form, owner.token);
   const second = await club('create', form, owner.token);
   const { players } = await club('roster', { id: first.id }, owner.token);

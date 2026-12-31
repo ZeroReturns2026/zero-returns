@@ -105,7 +105,17 @@ const giftCard = z.object({
   items,
 });
 
+// Do not expose player records or issue edit credentials from a name.
+const nameKey = (value: string) =>
+  value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ').replace(/[’‘]/g, "'");
+const byNameLimit = rateLimit({
+  windowMs: 60000,
+  limit: 120,
+  skip: (req) => req.body?.op !== 'submitName',
+  message: { error: 'Please wait a minute before submitting another size.' },
+});
 export const clubRouter = Router();
+clubRouter.use(byNameLimit);
 clubRouter.use(
   rateLimit({ windowMs: 60000, limit: 2400, standardHeaders: true, legacyHeaders: false }),
 );
@@ -162,6 +172,46 @@ clubRouter.post('/', async (req, res) => {
       const t = await event(id.parse(b.id));
       return t ? res.json(t) : error(404, 'Check the event link.');
     }
+    if (op === 'submitName') {
+      const key = id.parse(b.id),
+        entered = label.parse(b.name),
+        choice = b.size === 'Try-on' ? 'Try-on' : size.parse(b.size);
+      const conn = await db.connect();
+      try {
+        await conn.query('BEGIN');
+        const active = await conn.query(
+          'SELECT id FROM club_events WHERE id=$1 AND ' + open + ' FOR UPDATE',
+          [key],
+        );
+        if (!active.rows.length) {
+          await conn.query('ROLLBACK');
+          return error(409, 'Ordering has closed. Contact your event organizer.');
+        }
+        const players = await conn.query(
+          'SELECT num,player,size FROM club_players WHERE event=$1 FOR UPDATE',
+          [key],
+        );
+        const matches = players.rows.filter((p) => nameKey(p.player) === nameKey(entered));
+        if (matches.length === 1 && !matches[0].size) {
+          await conn.query(
+            'UPDATE club_players SET size=$3,by_name=true,rev=rev+1 WHERE event=$1 AND num=$2 AND size IS NULL',
+            [key, matches[0].num, choice],
+          );
+        } else if (matches.length !== 1 || matches[0].size !== choice) {
+          await conn.query(
+            'INSERT INTO club_review(id,event,entered,choice) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+            [randomUUID(), key, entered, choice],
+          );
+        }
+        await conn.query('COMMIT');
+        return res.json({ received: true });
+      } catch (e) {
+        await conn.query('ROLLBACK');
+        throw e;
+      } finally {
+        conn.release();
+      }
+    }
     if (op === 'invite') {
       const player = b.code
         ? await queryOne('SELECT ' + playerCols + ' FROM club_players WHERE event=$1 AND code=$2', [
@@ -183,7 +233,7 @@ clubRouter.post('/', async (req, res) => {
           ? 'Try-on'
           : size.parse(b.size)
         : z.enum(['Just right', 'Too small', 'Too large']).parse(b.outcome);
-      const fields = updating ? 'size=$1, outcome=NULL' : 'outcome=$1';
+      const fields = updating ? 'size=$1, outcome=NULL,by_name=false' : 'outcome=$1';
       const gate = updating ? open : 'NOT (' + open + ") AND size IS NOT NULL AND size <> 'Try-on'";
       const player = await queryOne(
         'UPDATE club_players SET ' +
@@ -360,7 +410,25 @@ clubRouter.post('/', async (req, res) => {
     const key = id.parse(b.id);
     if (!(await queryOne('SELECT id FROM club_events WHERE id=$1 AND owner=$2', [key, user.id])))
       return error(403, 'This event belongs to another organizer.');
-    if (op === 'lock')
+    if (op === 'resolveName') {
+      const ticket = id.parse(b.ticket);
+      if (b.dismiss === true)
+        await query('DELETE FROM club_review WHERE event=$1 AND id=$2', [key, ticket]);
+      else {
+        const updated = await queryOne(
+          `WITH chosen AS (
+          SELECT r.id, r.choice FROM club_review r JOIN club_events e ON r.event=e.id
+          WHERE r.event=$1 AND r.id=$2 AND ${open} FOR UPDATE OF e,r
+        ), changed AS (
+          UPDATE club_players p SET size=c.choice, outcome=NULL,by_name=false,rev=rev+1
+          FROM chosen c WHERE p.event=$1 AND p.num=$3 AND p.rev=$4 RETURNING c.id
+        ) DELETE FROM club_review r USING changed WHERE r.id=changed.id RETURNING r.id`,
+          [key, ticket, revision.parse(b.num), revision.parse(b.rev)],
+        );
+        if (!updated)
+          return error(409, 'The roster changed or the order closed. Refresh and check again.');
+      }
+    } else if (op === 'lock')
       await query('UPDATE club_events SET locked=$1 WHERE id=$2', [
         z.boolean().parse(b.locked),
         key,
@@ -379,13 +447,17 @@ clubRouter.post('/', async (req, res) => {
       ]);
     else if (op !== 'roster') return error(400, 'Invalid operation.');
     const players = await query(
-      'SELECT ' + playerCols + ',code FROM club_players WHERE event=$1 ORDER BY num',
+      'SELECT ' + playerCols + ',code,by_name FROM club_players WHERE event=$1 ORDER BY num',
       [key],
     );
     const stats = await queryOne('SELECT COUNT(*)::int AS n FROM club_passports WHERE source=$1', [
       key,
     ]);
-    return res.json({ event: await event(key), players, saves: stats?.n || 0 });
+    const review = await query(
+      'SELECT id,entered,choice FROM club_review WHERE event=$1 ORDER BY created',
+      [key],
+    );
+    return res.json({ event: await event(key), players, review, saves: stats?.n || 0 });
   } catch (e) {
     if (e instanceof z.ZodError)
       return error(400, 'Check the event details, player link and selected sizes.');

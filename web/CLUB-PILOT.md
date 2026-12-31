@@ -12,8 +12,8 @@ The new pages use the existing Express service and PostgreSQL account IDs. No ex
 ## Walkthrough
 
 - Go to /club#shop and register the organizer. Choose New event, an exact polo and an Eastern deadline. Paste one player per line. An optional role follows a vertical bar or tab. Use unique names or registration IDs. Limit 500 per event.
-- Open Invite players. The CSV includes a message, personal link and private code per player. Send one row per person through the existing mail system. Alternatively, share the group link and deliver codes individually. Never send the entire invitations file to players. The holder of a personal link can view and revise that selection. Reissue a link after a misdirected invitation.
-- In a separate browser open a personal invitation. Try the fit comparison or choose a size. Test a correction and a try-on. Choose Create free account. Save favorite styles to /club. Sharing with the comparison pool is optional. Check the new account count on the organizer roster. It counts registrations attributed to an invitation, not verified attendance or email opens.
+- Open Invite players. The CSV includes a message and personal link per player. Send one row per person through the existing mail system. For group outreach, use Copy invitation or Copy event link. One link covers the roster. These actions do not send email. Golfers enter the registration name and can create a Fit Passport, sign in or continue as a guest. Never send the entire invitations file to players. The holder of a personal link can view and revise that selection. Reissue a link after a misdirected invitation.
+- In a separate browser open a personal invitation. Try the fit comparison or choose a size. Test a correction and a try-on. Choose Create free account. Save favorite styles to /profile. Sharing with the comparison pool is optional. Check the new account count on the organizer roster. It counts registrations attributed to an invitation, not verified attendance or email opens.
 - Refresh the organizer roster, resolve outstanding requests and lock the order. The order totals download omits names. The separate roster export includes players and unresolved entries. Re-open the same invitation after delivery to rate fit.
 - Verify that an unrelated organizer cannot read or edit another event and that the legacy /dashboard reports and exports are inaccessible without authorization.
 
@@ -33,3 +33,8 @@ A rollback can restore the previous app build without dropping tables. Keep the 
 - The recipient can compare another catalog style against up to three shared favorites. Estimates use the pilot threshold above. Only the selected saved items appear as worn.
 - After deployment use the public guide /club#guide. Campaign destinations are /club#guide=events for organizers, /club#guide=gifts for presents, /club#guide=trips for souvenirs and /club#guide=shopping for online shopping. Test deep links on mobile. Keep the fragment when adding campaign parameters. The example order and gift list are illustrative.
 - No ad pixels, affiliate redirects or paid placements are included.
+
+
+## Shared responses
+
+A group link accepts submissions until the Eastern deadline or manual lock. Names are matched at submission, with case, whitespace and curly apostrophes normalized. The server does not return match status, existing sizes, player links or roster details. A unique blank row takes the first size and shows Name match. The name alone does not prove identity. Organizers should verify these responses before ordering. Repeating a selection does not add a second shirt. Conflicting, ambiguous and unmatched responses go to Check shared responses for manual resolution and are excluded from quantities until applied. Use individual invitations for edits, event bookmarks or post-event feedback. Registrations from either invitation type count toward the event. Use fictional data in staging.

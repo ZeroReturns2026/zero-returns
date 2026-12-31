@@ -60,6 +60,31 @@ async function open(url) {
   const org = await open(base + '/club');
   await org.click('Start five-golfer test');
   await org.click('Invite players');
+  const shared = org.doc.querySelector('[aria-label="Shared event link"]').value;
+  assert(shared.includes('#event='));
+  for (const guest of [false, true]) {
+    const visitor = await open(shared);
+    await wait(() => visitor.doc.querySelector('[name=golfer]'), 'name field');
+    assert(!visitor.txt().includes('Player code'));
+    const field = visitor.doc.querySelector('[name=golfer]');
+    Object.getOwnPropertyDescriptor(visitor.w.HTMLInputElement.prototype, 'value').set.call(
+      field,
+      guest ? 'Drew Allen' : 'Jamie Parker',
+    );
+    field.dispatchEvent(new visitor.w.Event('input', { bubbles: true }));
+    if (guest) await visitor.click('Continue as a guest');
+    else {
+      await visitor.click('Sign up & find my fit');
+      visitor.doc.querySelector('[name=email]').value = randomUUID() + '@example.test';
+      visitor.doc.querySelector('[name=password]').value = randomUUID();
+      await visitor.click('Create account');
+    }
+    await visitor.click('I know my size');
+    const size = guest ? 'M' : 'S';
+    await visitor.click(size);
+    await visitor.click('Confirm size ' + size);
+    await wait(() => visitor.txt().includes('Size ' + size + ' sent'), 'shared response');
+  }
   await org.click('All invitations');
   let invitations = (await csv.text()).split('\r\n');
   assert.equal(invitations.length, 6);
@@ -69,7 +94,8 @@ async function open(url) {
     await org.click('Open fitting', i);
     assert(invitations[i + 1].includes(popup.split('&preview')[0]));
     const t = await open(popup);
-    await t.click('I know my size');
+    if (i < 2) await t.click('Change my selection');
+    else await t.click('I know my size');
     if (i === 2) {
       await t.click('Request a try-on instead');
       await t.click('Change my selection');
@@ -88,7 +114,7 @@ async function open(url) {
   await golfer.click('Build my Fit Passport');
   assert(golfer.txt().includes('Blue Bell Charity Invitational'));
   await wait(
-    () => org.doc.querySelectorAll('.stats strong')[4]?.textContent === '1',
+    () => org.doc.querySelectorAll('.stats strong')[4]?.textContent === '2',
     'registration',
   );
   await org.click('Order settings');

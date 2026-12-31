@@ -3,6 +3,7 @@ export type Player = {
   token: string;
   code: string;
   player: string;
+  by_name?: boolean;
   num: number;
   role: string;
   size: string | null;

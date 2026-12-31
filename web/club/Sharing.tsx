@@ -413,7 +413,7 @@ const scenarios = [
     icon: Flag,
     label: 'Club events',
     headline: 'Before the logo goes on.',
-    text: 'Ordering 120 embroidered polos? Choose the exact style, send each player a personal link and see who still needs a try-on. Lock the order and export totals by size.',
+    text: 'Ordering 120 embroidered polos? Choose the exact style, share one link with the field and see who still needs a try-on. Lock the order and export totals by size.',
     action: 'Plan a club order',
     href: '/club#shop',
   },

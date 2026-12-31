@@ -183,7 +183,8 @@ export default function Page() {
     [filter, U] = useState('All players'),
     [search, Q] = useState(''),
     [creating, N] = useState(false),
-    [code, K] = useState(''),
+    [fullName, setFullName] = useState(''),
+    [reviews, setReviews] = useState<{ id: string; entered: string; choice: string }[]>([]),
     [ext, V] = useState(''),
     [note, J] = useState(''),
     [list, Z] = useState(''),
@@ -210,6 +211,9 @@ export default function Page() {
     });
     return saved;
   }
+  const shared = invited && !player.token;
+  const beginShared = () =>
+    start(event, { ...empty, player: fullName.trim(), role: 'Event guest' });
   const locked = closed(event),
     match = tally || { total: 0, best: 0, pick: null },
     done = roster.filter((p) => sizes.includes(p.size || '')),
@@ -287,7 +291,7 @@ export default function Page() {
         const t = await api('event', { id });
         if (!t) throw Error('Ask for a current event link.');
         E(t);
-        go('code');
+        go('welcome');
       } else if (
         hash.has('shop') ||
         (!location.hash && location.pathname.replace(/\/$/, '') === '/club')
@@ -317,6 +321,7 @@ export default function Page() {
         const d = await api('roster', { id: event.id });
         if (!stopped) {
           R(d.players);
+          setReviews(d.review || []);
           E(d.event);
           S(d.saves);
           setSyncError(false);
@@ -379,6 +384,7 @@ export default function Page() {
     E(d.event);
     P(d.players[0]);
     R(d.players);
+    setReviews(d.review || []);
     S(d.saves);
 
     Es((old) => [d.event, ...old.filter((t) => t.id !== d.event.id)]);
@@ -391,6 +397,14 @@ export default function Page() {
   }
   async function save(size: string) {
     if (locked || busy) return;
+    if (shared) {
+      await api('submitName', { id: event.id, name: player.player, size });
+      P({ ...player, size });
+      M('done');
+      C(size);
+      window.scrollTo(0, 0);
+      return;
+    }
     let updated: Player;
     updated = (await api('save', { token: player.token, size, rev: player.rev })).player;
     P(updated);
@@ -459,8 +473,8 @@ export default function Page() {
     url(p);
   const links = (rows: Player[]) =>
     download(event.title + ' invitations', [
-      ['Event', 'Player', 'Role', 'Personal link', 'Player code', 'Invitation'],
-      ...rows.map((p) => [event.title, p.player, p.role, url(p), p.code, personal(p)]),
+      ['Event', 'Player', 'Role', 'Personal link', 'Invitation'],
+      ...rows.map((p) => [event.title, p.player, p.role, url(p), personal(p)]),
     ]);
   const exportTotals = () =>
     download(event.title + ' order totals', [
@@ -495,10 +509,15 @@ export default function Page() {
 
   async function sign(form: HTMLFormElement) {
     const data = Object.fromEntries(new FormData(form));
-    const result = await api(modal, { ...data, invitation: invited ? player.token : undefined });
+    const result = await api(modal, {
+      ...data,
+      invitation: (invited && player.token) || undefined,
+      sharedEvent: shared ? event.id : undefined,
+    });
     session.setItem(sessionKey, result.token);
     const context = await account();
     Y('');
+    if (page === 'welcome' && fullName.trim() && !locked) beginShared();
     if (page === 'shop' && context.events.length) await dashboard(context.events[0]);
     flash(modal === 'register' ? 'Your account is ready.' : 'Welcome back.');
   }
@@ -709,23 +728,29 @@ export default function Page() {
         <>
           <CircleCheck className="big" />
           <h2>
-            {!player.size
-              ? 'Ordering is closed'
-              : player.size === 'Try-on'
-                ? 'Try-on requested'
-                : 'Size ' + player.size + ' confirmed'}
+            {shared
+              ? player.size === 'Try-on'
+                ? 'Try-on request sent'
+                : 'Size ' + player.size + ' sent'
+              : !player.size
+                ? 'Ordering is closed'
+                : player.size === 'Try-on'
+                  ? 'Try-on requested'
+                  : 'Size ' + player.size + ' confirmed'}
           </h2>
           <p>
             {player.player} · {event.title}
           </p>
           <p>
-            {player.size === 'Try-on'
-              ? 'The organizer can see your request. No size has been ordered.'
-              : player.size
-                ? 'Your selection is on the event roster.'
-                : 'Contact your organizer for help.'}
+            {shared
+              ? 'Your response went to the organizer. If a name or size needs checking, they’ll review it before ordering. Contact them for changes.'
+              : player.size === 'Try-on'
+                ? 'The organizer can see your request. No size has been ordered.'
+                : player.size
+                  ? 'Your selection is on the event roster.'
+                  : 'Contact your organizer for help.'}
           </p>
-          {!locked && (
+          {!locked && !shared && (
             <button
               className="link add"
               onClick={() => {
@@ -768,7 +793,7 @@ export default function Page() {
           )}
           <div className="divide">
             <h3>Keep your favorites for next time</h3>
-            {auth && (
+            {auth && !shared && (
               <button
                 className="outline add"
                 disabled={busy}
@@ -1049,10 +1074,76 @@ export default function Page() {
           ))}
         </div>
         <small>
-          Only confirmed sizes count toward the order. New accounts count registrations through a
-          player link.
+          Name matches use the registration name without identity verification. New accounts include
+          registrations through either invitation link.
         </small>
       </section>
+      {reviews.length > 0 && (
+        <section className="card main roster">
+          <h2>Check shared responses ({reviews.length})</h2>
+          <p>
+            These names didn’t match one player or the size differs from a saved choice. Check with
+            the golfer before applying a change. Pending responses are excluded from totals.
+          </p>
+          {reviews.map((r) => (
+            <form
+              key={r.id}
+              className="divide"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const selected = new FormData(e.currentTarget).get('who');
+                const p = roster.find((x) => String(x.num) === selected);
+                if (
+                  p &&
+                  confirm(
+                    'Apply ' +
+                      r.choice +
+                      ' to ' +
+                      p.player +
+                      '? Current selection: ' +
+                      (p.size || 'none') +
+                      '.',
+                  )
+                )
+                  act(() =>
+                    dashboard(event, 'resolveName', { ticket: r.id, num: p.num, rev: p.rev }),
+                  );
+              }}
+            >
+              <strong>
+                {r.entered} · {r.choice}
+              </strong>
+              <label>
+                Assign to
+                <select name="who" required defaultValue="">
+                  <option value="">Choose a registered golfer</option>
+                  {roster.map((p) => (
+                    <option key={p.num} value={p.num}>
+                      {p.player} · {p.role} · {p.size || 'Missing'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="actions">
+                <button className="btn" disabled={locked || busy}>
+                  Apply size
+                </button>
+                <button
+                  className="link"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm('Dismiss this response without changing the roster?'))
+                      act(() => dashboard(event, 'resolveName', { ticket: r.id, dismiss: true }));
+                  }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </form>
+          ))}
+        </section>
+      )}
       <section className="card main roster">
         <div className="row">
           <div>
@@ -1082,6 +1173,7 @@ export default function Page() {
               <b>{p.player}</b>
               <small>
                 {p.role}
+                {p.by_name ? ' · Name match' : ''}
                 {p.outcome ? ' · ' + p.outcome : ''}
               </small>
             </div>
@@ -1336,7 +1428,7 @@ export default function Page() {
             <Mark />
             Zero Returns
           </div>
-          {!['code', 'invalid'].includes(page) && (
+          {!['welcome', 'invalid'].includes(page) && (
             <nav>
               {invited && nav('fit', 'Fitting', <Shirt />)}
               {nav('pass', 'Fit Passport', <BookOpen />)}
@@ -1364,10 +1456,16 @@ export default function Page() {
         <div className="wrap">
           <div className="eyebrow">
             <span />
-            {page === 'pass' ? 'Zero Returns' : page === 'shop' ? 'Event management' : event.club}
+            {page === 'welcome' && !locked
+              ? 'You’re invited to'
+              : page === 'pass'
+                ? 'Zero Returns'
+                : page === 'shop'
+                  ? 'Event management'
+                  : event.club}
           </div>
           <h1>{page === 'invalid' ? 'Invitation unavailable' : title}</h1>
-          {(page === 'fit' || page === 'code') && (
+          {(page === 'fit' || page === 'welcome') && (
             <div className="due">
               <CalendarDays />
               {locked ? 'Order closed' : 'Sizes due ' + fmt(event.deadline)}
@@ -1385,26 +1483,70 @@ export default function Page() {
             {fitting}
             {gift}
           </div>
-        ) : page === 'code' ? (
-          <form
-            className="card main builder"
-            onSubmit={(e) => {
-              e.preventDefault();
-              act(async () => {
-                await invite({ id: event.id, code });
-              });
-            }}
-          >
-            <h2>Find your fitting</h2>
-            <p>Enter the private code from your invitation.</p>
-            <label>
-              Player code
-              <input required value={code} onChange={(e) => K(e.target.value)} />
-            </label>
-            <button className="btn" disabled={busy}>
-              Open fitting
-            </button>
-          </form>
+        ) : page === 'welcome' ? (
+          <section className="card main builder">
+            <div className="eyebrow">{event.club}</div>
+            {locked ? (
+              <>
+                <h2>Ordering has closed</h2>
+                <p>
+                  Contact the organizer about your polo or use your personal link to leave fit
+                  feedback.
+                </p>
+              </>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!fullName.trim()) return;
+                  if (auth) beginShared();
+                  else Y('register');
+                }}
+              >
+                <h2>Choose your event polo size</h2>
+                <p>Your gift is a {event.product.replace(' · ', ' ')} polo.</p>
+                <label>
+                  Full name
+                  <input
+                    name="golfer"
+                    autoComplete="name"
+                    required
+                    maxLength={90}
+                    placeholder="As it appears on your registration"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                  />
+                </label>
+                <p>
+                  {auth
+                    ? 'Use the polos in your Fit Passport to help choose a size.'
+                    : 'Sign up for a free Fit Passport. Tell us about a polo you love and how you like it to fit so we can help you choose your size.'}
+                </p>
+                <button className="btn full" disabled={busy || !fullName.trim()}>
+                  {auth ? 'Find my fit' : 'Sign up & find my fit'}
+                </button>
+                {!auth && (
+                  <>
+                    <button type="button" className="link center" onClick={() => Y('login')}>
+                      Already have a Passport? Sign in
+                    </button>
+                    <button
+                      type="button"
+                      className="outline full"
+                      disabled={busy || !fullName.trim()}
+                      onClick={beginShared}
+                    >
+                      Continue as a guest
+                    </button>
+                  </>
+                )}
+                <small>
+                  We’ll match your name to the event roster when you submit your size. Your fit
+                  notes stay private.
+                </small>
+              </form>
+            )}
+          </section>
         ) : (
           <p>Please ask your organizer for a current link.</p>
         )}
@@ -1414,9 +1556,11 @@ export default function Page() {
             How it works
           </a>
           <span>
-            {invited
-              ? 'Keep your invitation private'
-              : 'Your wardrobe stays separate from the event roster.'}
+            {shared
+              ? 'One link for the whole outing'
+              : invited
+                ? 'Keep your invitation private'
+                : 'Your wardrobe stays separate from the event roster.'}
           </span>
         </footer>
       </main>
@@ -1440,12 +1584,68 @@ export default function Page() {
                 <p>
                   {event.title} · {roster.length} invitations
                 </p>
-                <div className="notice">
-                  Each personal link can edit one player’s selection. Send it only to that player.
-                </div>
-                <h3>Personal links</h3>
+                {locked ? (
+                  <p className="notice">
+                    Ordering is closed. Reopen the order in Order settings before inviting golfers
+                    to choose a size.
+                  </p>
+                ) : (
+                  <>
+                    <h3>One link for every golfer</h3>
+                    <p>
+                      Send this link to everyone. Golfers enter their name and choose a size. No
+                      player code is needed.
+                    </p>
+                    <input
+                      aria-label="Shared event link"
+                      readOnly
+                      value={url()}
+                      onFocus={(e) => e.target.select()}
+                    />
+                    <div className="actions" style={{ marginTop: 14 }}>
+                      <button className="btn" onClick={() => copy(url())}>
+                        <Link2 />
+                        Copy event link
+                      </button>
+                      <button
+                        className="outline"
+                        onClick={() =>
+                          copy(
+                            'You’re invited to ' +
+                              event.title +
+                              '! Enter your full name and sign up for a free Fit Passport to help choose your ' +
+                              event.product.replace(' · ', ' ') +
+                              ' polo size. You can also continue as a guest. Please respond by ' +
+                              fmt(event.deadline) +
+                              ' ET. ' +
+                              url(),
+                          )
+                        }
+                      >
+                        <Copy />
+                        Copy invitation
+                      </button>
+                    </div>
+                    {staging && (
+                      <a
+                        href={url() + '&preview'}
+                        className="link add"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Preview as a golfer ↗
+                      </a>
+                    )}
+                    <small>
+                      These buttons copy text. Paste it into your email or registration page to
+                      share it.
+                    </small>
+                  </>
+                )}
+                <h3 className="divide">Personal links</h3>
                 <p>
-                  Use one row per golfer in your mail merge. Never send the whole file to players.
+                  For private edits or individual follow-up, send only the intended golfer’s row.
+                  Never distribute the full file.
                 </p>
                 <div className="actions">
                   <button className="btn" onClick={() => links(roster)}>
@@ -1458,18 +1658,6 @@ export default function Page() {
                     onClick={() => links(pending)}
                   >
                     Missing only ({pending.length})
-                  </button>
-                </div>
-                <div className="divide">
-                  <h3>One event link</h3>
-                  <p>
-                    Send this link to the group. Give each player their own code from the invitation
-                    file separately.
-                  </p>
-                  <input readOnly value={url()} onFocus={(e) => e.target.select()} />
-                  <button className="link add" onClick={() => copy(url())}>
-                    <Link2 />
-                    Copy event link
                   </button>
                 </div>
               </>
@@ -1486,8 +1674,8 @@ export default function Page() {
                   and enables fit feedback.
                 </p>
                 <div className="notice">
-                  {pending.length + fittings.length} unresolved players. Check these before
-                  ordering.
+                  {pending.length + fittings.length} unresolved players and {reviews.length}{' '}
+                  responses to review. Check these before ordering.
                 </div>
                 <button
                   className="btn"
