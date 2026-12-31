@@ -8,11 +8,9 @@ import {
   exactBrand,
   identify,
   key,
-  labelFor,
   labelKey,
   near,
   polos,
-  products,
   sizeChoices,
   suggestBrands,
   tagSize,
@@ -24,7 +22,6 @@ type Reference = { brand: string; line: string; sizes: string[] };
 type Props = {
   value: Label;
   change: (v: Label) => void;
-  omit?: string[];
   history?: Label[];
   references?: Reference[];
   event?: boolean;
@@ -32,7 +29,6 @@ type Props = {
 export function ShirtFields({
   value,
   change,
-  omit = [],
   history = [],
   references = [],
   event = false,
@@ -41,16 +37,14 @@ export function ShirtFields({
   const { brand, style, cut, size } = value;
   const name = exactBrand(brand);
   const result = identify(value);
-  const excluded = !!result && omit.includes(result.product);
   const refs = references.filter((r) => r.brand.toLowerCase() === name.toLowerCase());
   const prior = history.filter((r) => exactBrand(r.brand) === name);
   const brands = suggestBrands(
     brand,
     [...history, ...references].map((r) => r.brand),
   );
-  const lines = polos.filter((p, i) => p.brand === name && !omit.includes(products[i]));
+  const lines = polos.filter((p) => p.brand === name);
   const complete = !!(brand.trim() && size.trim());
-  const missingCut = !cut.trim() && lines.some((p) => p.cut && key(p.style) === key(style));
   const uncertainSize = !sizeChoices.includes(tagSize(size)) && size.trim().length > 0;
   const sizeHint =
     uncertainSize && near(key(size), 'large')
@@ -119,26 +113,8 @@ export function ShirtFields({
   const cutOptions = [
     ...new Set([...lines.map((p) => p.cut), ...prior.map((p) => p.cut), ...cuts].filter(Boolean)),
   ];
-  return (
-    <div className="zr-shirt">
-      <div className="zr-field">
-        {fields('brand', 'Brand', 'Type a name or abbreviation', 90)}
-        {brand.trim() && brands.length > 0 && brands[0] !== brand.trim() && (
-          <div className="zr-hint">Did you mean {brands[0]}?</div>
-        )}
-        {(active === 'brand' ||
-          (!!brand && name !== brand.trim()) ||
-          (!!brand && brands.length > 0 && brands[0] !== name)) &&
-          choices(
-            'Brand suggestions',
-            brands,
-            (b) => {
-              change({ ...value, brand: b });
-              focus('style');
-            },
-            brand,
-          )}
-      </div>
+  const details = (
+    <>
       <div className="zr-field">
         {fields('style', 'Style or collection', 'As printed on the shirt, if known', 90)}
         {(!style || active === 'style' || !result) &&
@@ -161,6 +137,29 @@ export function ShirtFields({
             cut,
           )}
       </div>
+    </>
+  );
+  return (
+    <div className="zr-shirt">
+      <div className="zr-field">
+        {fields('brand', 'Brand', 'Type a name or abbreviation', 90)}
+        {brand.trim() && brands.length > 0 && brands[0] !== brand.trim() && (
+          <div className="zr-hint">Did you mean {brands[0]}?</div>
+        )}
+        {(active === 'brand' ||
+          (!!brand && name !== brand.trim()) ||
+          (!!brand && brands.length > 0 && brands[0] !== name)) &&
+          choices(
+            'Brand suggestions',
+            event ? brands.slice(0, 6) : brands,
+            (b) => {
+              change({ ...value, brand: b });
+              focus(event ? 'size' : 'style');
+            },
+            brand,
+          )}
+      </div>
+      {!event && details}
       <div className="zr-field">
         {fields('size', 'Size on the tag', 'Type any size or choose below', 24)}
         {sizeHint && (
@@ -184,54 +183,27 @@ export function ShirtFields({
           tagSize(size),
         )}
       </div>
-      <div
-        role="status"
-        className={'zr-feedback' + (complete && !excluded && (result || refMatch) ? ' zr-ok' : '')}
-      >
-        {excluded
-          ? 'Already selected for this fitting. Choose a different polo.'
-          : result
-            ? 'Match found · ' + result.product + ' · ' + result.size
+      {event && (
+        <details className="zr-extra">
+          <summary>
+            Style and cut (optional)
+            {(style || cut) && <span> · {[style, cut].filter(Boolean).join(' · ')}</span>}
+          </summary>
+          {details}
+        </details>
+      )}
+      {complete && (
+        <div role="status" className="zr-feedback zr-ok">
+          {result
+            ? result.product + ' · ' + result.size
             : refMatch
-              ? 'Match found · ' + refMatch.brand + ' · ' + refMatch.line + ' · ' + tagSize(size)
-              : !complete
-                ? event
-                  ? 'Choose an exact style and tag size to compare.'
-                  : 'Only brand and size are required. Leave any unknown details blank.'
-                : missingCut && !event
-                  ? 'Check the cut on your tag to match this style, or save it for later. It won’t affect recommendations yet.'
-                  : event
-                    ? 'No exact match. Check the style, cut and size or choose your event size directly.'
-                    : 'No exact match yet. This shirt stays in your Passport and won’t affect size recommendations.'}
-      </div>
+              ? refMatch.brand + ' · ' + refMatch.line + ' · ' + tagSize(size)
+              : event
+                ? [name, style, cut, tagSize(size)].filter(Boolean).join(' · ')
+                : 'You can save this polo privately with just the details you know.'}
+        </div>
+      )}
     </div>
-  );
-}
-
-// In-progress text stays in the form. Comparison requests contain only canonical pairs.
-type Draft = Item & { draft?: Label };
-export function Favorite({
-  item,
-  change,
-  omit = [],
-}: {
-  item: Draft;
-  change: (v: Draft) => void;
-  omit?: string[];
-}) {
-  return (
-    <ShirtFields
-      value={item.draft ?? labelFor(item)}
-      omit={omit}
-      event
-      change={(draft) => {
-        const matched = identify(draft);
-        change({
-          ...(matched && !omit.includes(matched.product) ? matched : { product: '', size: '' }),
-          draft,
-        });
-      }}
-    />
   );
 }
 
@@ -272,8 +244,11 @@ export function PassportEditor({
     <div className="divide zr-editor">
       {labels.length > 0 && (
         <>
-          <h3>Saved for later</h3>
-          <p>Only you can see these shirts. Confirm the label to use one for comparisons.</p>
+          <h3>Private polos</h3>
+          <p>
+            Only you can see these polos. You can use favorites in event fittings. Add the full
+            label to include a polo in shared comparisons.
+          </p>
           {labels.map((l, i) => (
             <div className="zr-pending" key={i}>
               <span>
@@ -352,7 +327,7 @@ export function PassportEditor({
               : index >= 0
                 ? 'Save changes'
                 : entry.brand.trim() && entry.size.trim()
-                  ? 'Save for later'
+                  ? 'Save privately'
                   : 'Save polo'}
         </button>
         {!match && labels.length >= 100 && index < 0 && (

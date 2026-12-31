@@ -1,17 +1,9 @@
 import { People, QuickSizes } from './People';
 import { PreferenceCard, PreferenceFields, SavedPolo, AfterWear, ComparePanel } from './FitUI';
-import {
-  favorite,
-  orderFavorites,
-  remember,
-  matchText,
-  describe,
-  fitTip,
-  type Match,
-  type Preferences,
-} from '../src/fit';
-import { Favorite, PassportEditor } from './ShirtFields';
-import type { Label } from '../src/shirt';
+import { favorite, orderFavorites, remember, describe, fitTip, type Preferences } from '../src/fit';
+import { ShirtFields, PassportEditor } from './ShirtFields';
+import { blankLabel, labelFor, labelKey, cleanLabel, identify, type Label } from '../src/shirt';
+import type { FitResult } from '../src/services/eventFit';
 import { SharePanel, GuestView, Guide } from './Sharing';
 import { useState, useEffect, type ReactNode } from 'react';
 import {
@@ -64,7 +56,6 @@ const empty: Player = {
   outcome: null,
   rev: 0,
 };
-const newItem = () => ({ product: '', size: '' });
 // An organizer can try a fitting in another tab without using their account there.
 const preview = new URLSearchParams(location.hash.slice(1)).has('preview');
 const session = preview ? sessionStorage : localStorage;
@@ -143,7 +134,6 @@ function download(name: string, rows: (number | string)[][]) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
-const ready = (item: Item) => products.includes(item.product) && sizes.includes(item.size);
 function Mark() {
   return (
     <svg width="39" height="42" viewBox="0 0 42 46" fill="none" aria-hidden="true">
@@ -173,9 +163,9 @@ export default function Page() {
     [busy, B] = useState(false),
     [loaded, L] = useState(false);
   const [mode, M] = useState('find'),
-    [refs, F] = useState<Item[]>([newItem()]),
+    [refs, F] = useState<Label[]>([blankLabel()]),
     [chosen, C] = useState(''),
-    [tally, H] = useState<Match | null>(null),
+    [tally, H] = useState<FitResult | null>(null),
     [closet, W] = useState<Item[]>([]),
     [consent, G] = useState(false),
     [labels, setLabels] = useState<Label[]>([]),
@@ -199,6 +189,7 @@ export default function Page() {
     [goal, setGoal] = useState<Preferences>({}),
     [detailOptIn, setDetail] = useState(false);
   const favorites = orderFavorites(closet, prefs);
+  const personalLabels = labels.filter(favorite);
   const loadFit = (v: { preferences?: Preferences; detailOptIn?: boolean } | undefined) => {
     setPrefs(v?.preferences ?? {});
     setGoal(v?.preferences ?? {});
@@ -216,11 +207,23 @@ export default function Page() {
   const beginShared = () =>
     start(event, { ...empty, player: fullName.trim(), role: 'Event guest' });
   const locked = closed(event),
-    match = tally || { total: 0, best: 0, pick: null },
     done = roster.filter((p) => sizes.includes(p.size || '')),
     pending = roster.filter((p) => !p.size),
     fittings = roster.filter((p) => p.size === 'Try-on');
-  const stamp = refs.filter(ready).map(({ product, size }) => ({ product, size }));
+  const entered = refs.filter((r) => r.brand.trim() && r.size.trim()).map(cleanLabel);
+  const known = entered.map(identify).filter((r): r is Item => !!r);
+  const stamp = known.filter(
+    (r, i) =>
+      known.findIndex((x) => x.product === r.product) === i &&
+      !known.some((x) => x.product === r.product && x.size !== r.size),
+  );
+  const privateExtras = entered.filter(
+    (r, i) =>
+      !identify(r) &&
+      !labels.some((x) => labelKey(x) === labelKey(r)) &&
+      entered.findIndex((x) => labelKey(x) === labelKey(r)) === i,
+  );
+
   const current = closet.find((i) => i.product === event.product);
   const url = (p?: Player) => origin + (p ? '#player=' + p.token : '#event=' + event.id);
   const flash = (m: string) => {
@@ -251,7 +254,7 @@ export default function Page() {
     M(p.size || closed(t) ? 'done' : 'find');
     C(sizes.includes(p.size || '') ? p.size! : '');
     H(null);
-    F([newItem()]);
+    F([blankLabel()]);
     navigate('fit');
   }
 
@@ -447,10 +450,15 @@ export default function Page() {
       M('choose');
       return;
     }
-    const result = await api('match', { target: event.product, items: stamp, preferences: goal });
+    const result: FitResult = await api('eventFit', {
+      target: event.product,
+      labels: entered,
+      preferences: goal,
+    });
     H(result);
-    C(result.pick || '');
+    C(result.selection || '');
     M('choose');
+    window.scrollTo(0, 0);
   }
   async function copy(value: string) {
     try {
@@ -505,8 +513,7 @@ export default function Page() {
   const conflict = stamp.some((x) =>
     closet.some((y) => x.product === y.product && x.size === y.size && !favorite(y)),
   );
-  const validated =
-    !conflict && refs.every(ready) && new Set(refs.map((r) => r.product)).size === refs.length;
+  const validated = entered.length > 0;
 
   async function sign(form: HTMLFormElement) {
     const data = Object.fromEntries(new FormData(form));
@@ -601,15 +608,15 @@ export default function Page() {
               </button>
             </div>
           )}
-          <Favorite
-            item={item}
-            omit={[event.product, ...refs.filter((_, idx) => idx !== i).map((x) => x.product)]}
+          <ShirtFields
+            event
+            value={item}
             change={(v) => F(refs.map((r, j) => (i === j ? v : r)))}
           />
         </div>
       ))}
       {refs.length < 3 && (
-        <button className="link add" onClick={() => F([...refs, newItem()])}>
+        <button className="link add" onClick={() => F([...refs, blankLabel()])}>
           <Plus /> Add another polo
         </button>
       )}
@@ -645,8 +652,8 @@ export default function Page() {
       {mode === 'find' && (
         <>
           <h2>Which polo fits you best?</h2>
-          <p>Start with a polo you’ve worn and would choose again.</p>
-          {!!favorites.length && (
+          <p>Just enter the brand and size of a polo you love.</p>
+          {(favorites.length > 0 || personalLabels.length > 0) && (
             <div className="saved">
               {favorites.map((x) => (
                 <button
@@ -656,21 +663,32 @@ export default function Page() {
                     if (x.product === event.product) {
                       M('choose');
                       C(x.size);
-                    } else F([x]);
+                    } else F([labelFor(x)]);
                   }}
                 >
                   <BookOpen />
                   {x.product} · {x.size}
                 </button>
               ))}
+              {personalLabels.map((l, i) => (
+                <button key={'personal' + i} className="link" onClick={() => F([cleanLabel(l)])}>
+                  <BookOpen />
+                  {[l.brand, l.style, l.cut, l.size].filter(Boolean).join(' · ')}
+                </button>
+              ))}
             </div>
           )}
-          <PreferenceFields prefs={goal} change={setGoal} />
-          {favoritePrompt}
+          <fieldset className="zr-entry" disabled={busy}>
+            {favoritePrompt}
+            <details className="zr-extra zr-prefs">
+              <summary>Fit preferences (optional){goal.shape ? ' · ' + goal.shape : ''}</summary>
+              <PreferenceFields prefs={goal} change={setGoal} />
+            </details>
+          </fieldset>
           {conflict && (
             <p role="status">
-              Your Passport doesn’t list this size as a favorite. Check its rating or choose a
-              different polo.
+              Your Passport has a different fit rating for this polo. This comparison won’t change
+              your saved rating.
             </p>
           )}
           <button className="btn full" disabled={!validated || busy} onClick={() => act(find)}>
@@ -683,7 +701,7 @@ export default function Page() {
               H(null);
             }}
           >
-            My polo isn’t listed
+            Choose my size directly
           </button>
         </>
       )}
@@ -693,8 +711,8 @@ export default function Page() {
           {tally ? (
             <>
               <div className="eyebrow">Fit comparison</div>
-              <h2>{match.pick ? 'Suggested size · ' + match.pick : 'No clear match yet'}</h2>
-              <p>{matchText(match, goal)}</p>
+              <h2>{tally.title}</h2>
+              <p>{tally.reason}</p>
               <button className="link add" onClick={() => M('find')}>
                 Edit favorite polos
               </button>
@@ -820,19 +838,28 @@ export default function Page() {
               login
             ) : (
               <>
-                {stamp.length > 0 && !conflict && (
-                  <button
-                    className="btn full"
-                    onClick={() =>
-                      act(async () => {
-                        await passport(remember(closet, stamp), consent, labels, goal);
-                        navigate('pass');
-                      })
-                    }
-                  >
-                    Save favorites to Fit Passport
-                  </button>
-                )}
+                {(stamp.length > 0 || privateExtras.length > 0) &&
+                  !conflict &&
+                  labels.length + privateExtras.length <= 100 && (
+                    <button
+                      className="btn full"
+                      onClick={() =>
+                        act(async () => {
+                          await passport(
+                            remember(closet, stamp),
+                            consent,
+                            [...labels, ...privateExtras],
+                            goal,
+                          );
+                          navigate('pass');
+                        })
+                      }
+                    >
+                      {privateExtras.length
+                        ? 'Save polos to Fit Passport'
+                        : 'Save favorites to Fit Passport'}
+                    </button>
+                  )}
                 <button className="link add" onClick={() => navigate('pass')}>
                   <BookOpen />
                   {closet.length ? 'View' : 'Build'} my Fit Passport

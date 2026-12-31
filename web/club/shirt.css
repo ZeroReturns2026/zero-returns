@@ -415,3 +415,37 @@
     font-size: 10px;
   }
 }
+
+.zr-entry {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.zr-extra {
+  font-size: 15px;
+  color: #0e483a;
+}
+.zr-extra summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 7px 0;
+  overflow-wrap: anywhere;
+}
+.zr-extra summary span {
+  font-weight: 400;
+}
+.zr-extra .zr-field {
+  margin-top: 10px;
+}
+.zr-prefs {
+  margin: 10px 0 14px;
+}
+.zr-entry .zr-shirt {
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.zr-entry .zr-options {
+  max-height: none;
+  overflow: visible;
+}

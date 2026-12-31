@@ -249,6 +249,33 @@ test('Club release rehearsal', async (t) => {
   await register(creds('reserved'), 409);
   const query = { items: items.slice(0, 1), target: products[1] };
   assert.equal((await club('match', query)).pick, null);
+  const fitEvent = (labels, token, preferences) =>
+    club('eventFit', { target: products[1], labels, preferences }, token);
+  const millar = { brand: 'Peter Miller', style: 'Summer Comfort', cut: 'Classic', size: 'medium' };
+  const tailored = { brand: 'H&B', cut: 'Tailored', size: 'Large' };
+  const mixed = await fitEvent([millar, tailored]);
+  assert.equal(mixed.selection, 'L');
+  assert.match(mixed.title, /Starting size/);
+  assert.match(mixed.reason, /Holderness & Bourne/);
+  assert(!mixed.reason.includes('golfers'));
+  assert.equal((await fitEvent([tailored])).selection, 'L');
+  assert.equal(
+    (await fitEvent([{ brand: 'H&B', style: 'Signature', size: 'medium' }, tailored])).selection,
+    'M',
+  );
+  assert.equal((await fitEvent([tailored, { ...tailored, size: 'M' }])).selection, null);
+  assert.equal((await fitEvent([{ brand: 'Unknown Label', size: 'Tall M' }])).selection, null);
+  assert.equal((await fitEvent([{ brand: 'Unknown Label', size: 'XXL' }])).selection, '2XL');
+  assert.equal((await fitEvent([millar, { brand: 'Unknown Label', size: 'XL' }])).selection, null);
+  await club('eventFit', { target: products[1], labels: [{ brand: '', size: 'M' }] }, null, 400);
+  await club(
+    'eventFit',
+    { target: products[1], labels: [tailored, tailored, tailored, tailored] },
+    null,
+    400,
+  );
+  const broadRef = [{ brand: 'Peter Millar', size: 'M' }];
+  assert.match((await fitEvent(broadRef)).title, /usual size/);
   for (let i = 0; i < 9; i++) {
     const p = (
       await db.query('INSERT INTO shopper_profiles(email) VALUES($1) RETURNING id', [
@@ -268,6 +295,15 @@ test('Club release rehearsal', async (t) => {
         [p.id, ...ref.product.split(' · '), ref.size],
       );
   }
+  assert.match((await fitEvent([millar, tailored])).title, /Suggested size/);
+  assert.match((await fitEvent(broadRef)).reason, /across styles/);
+  const otherMillar = { ...millar, style: 'Crown Sport' };
+  assert.equal((await fitEvent([otherMillar])).selection, 'L');
+  assert.match((await fitEvent([otherMillar])).reason, /across styles/);
+  assert.equal((await fitEvent(broadRef)).selection, 'L');
+  assert.match((await fitEvent(broadRef, golfer.token)).title, /usual size/);
+  assert.match((await fitEvent(broadRef, null, { shape: 'Relaxed' })).title, /usual size/);
+  assert.equal((await fitEvent([millar, { ...tailored, size: 'M' }])).selection, null);
   assert.equal((await club('match', query)).pick, 'L');
   assert.equal((await club('match', query, golfer.token)).pick, null);
   await club('passport', { rev: 1, items: [], consent: false }, golfer.token);

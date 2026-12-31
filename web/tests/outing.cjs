@@ -79,9 +79,39 @@ async function open(url) {
       visitor.doc.querySelector('[name=password]').value = randomUUID();
       await visitor.click('Create account');
     }
-    await visitor.click('I know my size');
+    if (guest) {
+      const setShirt = (i, value) => {
+        const input = visitor.doc.querySelectorAll('.zr-shirt input')[i];
+        Object.getOwnPropertyDescriptor(visitor.w.HTMLInputElement.prototype, 'value').set.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new visitor.w.Event('input', { bubbles: true }));
+      };
+      setShirt(0, 'Holderness & Bourne');
+      setShirt(1, 'L');
+      await visitor.click('Add another polo');
+      // Even an unfinished second shirt should leave the first one usable.
+      await visitor.click('Find my size');
+      await wait(() => visitor.txt().includes('Your usual size · L'), 'brand-only fallback');
+      await visitor.click('Edit favorite polos');
+      visitor.doc.querySelector('.zr-shirt details summary').click();
+      setShirt(3, 'Tailored');
+      setShirt(4, 'Peter Millar');
+      setShirt(5, 'M');
+      visitor.doc.querySelectorAll('.zr-shirt details summary')[1].click();
+      setShirt(6, 'Summer Comfort');
+      setShirt(7, 'Tailored');
+      assert(!visitor.txt().includes('No exact match'));
+      await visitor.click('Find my size');
+      await wait(
+        () => visitor.txt().includes('Starting size · M'),
+        'event brand wins for Peter Millar gift',
+      );
+      assert(visitor.txt().includes('Confirm size M'));
+    } else await visitor.click('I know my size');
     const size = guest ? 'M' : 'S';
-    await visitor.click(size);
+    if (!guest) await visitor.click(size);
     await visitor.click('Confirm size ' + size);
     await wait(() => visitor.txt().includes('Size ' + size + ' sent'), 'shared response');
   }

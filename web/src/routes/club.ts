@@ -1,5 +1,6 @@
 import { people } from './people';
-import { favorite, summarize } from '../fit';
+import { favorite } from '../fit';
+import { compareFavorites, eventFit } from '../services/eventFit';
 import { preferenceSchema, reviewSchema } from '../fitValidation';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -249,31 +250,38 @@ clubRouter.post('/', async (req, res) => {
         return error(409, 'The order closed or this selection changed. Reload your invitation.');
       return res.json({ player });
     }
+    if (op === 'eventFit') {
+      const input = z
+        .array(
+          z
+            .object({
+              brand: label,
+              size: label.max(24),
+              style: optionalText.default(''),
+              cut: optionalText.max(48).default(''),
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(3)
+        .parse(b.labels);
+      return res.json(
+        await eventFit(
+          user?.id || 0,
+          product.parse(b.target),
+          input,
+          preferenceSchema.parse(b.preferences ?? {}),
+        ),
+      );
+    }
     if (op === 'match') {
       const target = product.parse(b.target),
         refs = items.parse(b.items);
       if (refs.length < 1 || refs.length > 3 || refs.some((i) => i.product === target))
         return error(400, 'Choose 1–3 other styles.');
       const pref = preferenceSchema.parse(b.preferences ?? {});
-      const result = await query(
-        `WITH favorites AS (
-        SELECT u.id, i.brand || ' · ' || i.product_name AS product, i.size_label AS size,
-          c.detail_opt_in AS detailed, s.polo_preferences AS prefs,i.wear_review AS notes
-        FROM club_passports c JOIN auth_users u ON c.uid=u.id JOIN profile_items i ON i.profile_id=u.profile_id
-          JOIN shopper_profiles s ON s.id=i.profile_id
-        WHERE c.consent AND NOT i.pending_label AND i.club_favorite AND i.fit_rating='perfect' AND u.id<>$1
-        ) SELECT f.size,COUNT(DISTINCT f.id)::int AS n,
-        COUNT(DISTINCT f.id) FILTER (WHERE f.detailed AND f.notes->>'again'='Yes')::int AS repeat
-        FROM favorites f WHERE f.product=$2
-        AND ($4::text IS NULL OR (f.detailed AND f.prefs->>'shape'=$4))
-        AND ($5::text IS NULL OR (f.detailed AND f.notes->>($5::text)='right'))
-        AND NOT EXISTS(
-          SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS r(product text,size text) WHERE NOT EXISTS(
-          SELECT 1 FROM favorites m WHERE m.id=f.id AND m.product=r.product AND m.size=r.size))
-        GROUP BY f.size`,
-        [user?.id || 0, target, JSON.stringify(refs), pref.shape ?? null, pref.area ?? null],
-      );
-      return res.json(summarize(result, sizes));
+      const filters = refs.map((r) => ({ products: [r.product], size: r.size }));
+      return res.json(await compareFavorites(user?.id || 0, target, filters, pref));
     }
     if (!user) return error(401, 'Please sign in again.');
     if (typeof op === 'string' && op.startsWith('people')) return await people(op, b, user.id, res);
